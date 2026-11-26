@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clipcraft"
+version = "0.1.0"
+description = "Corte inteligente de videos com contexto, frames e templates."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "ClipCraft"}
+]
+dependencies = [
+    "openai>=1.0.0",
+    "yt-dlp>=2024.0.0",
+    "Pillow>=10.0.0",
+    "python-dotenv>=1.0.0",
+    "click>=8.0.0",
+    "pydantic>=2.0.0",
+]
+
+[project.scripts]
+clipcraft = "clipcraft.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["clipcraft*"]

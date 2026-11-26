@@ -1,0 +1,27 @@
+{
+  "name": "square",
+  "description": "Clipe quadrado 1:1, util para Instagram feed.",
+  "output": {
+    "width": 1080,
+    "height": 1080,
+    "fps": 30,
+    "video_codec": "libx264",
+    "audio_codec": "aac",
+    "preset": "fast",
+    "crf": 23
+  },
+  "captions": {
+    "enabled": false,
+    "font_size": 48,
+    "font_color": "white",
+    "outline_color": "black",
+    "outline_width": 4,
+    "position": "bottom",
+    "max_chars_per_line": 24
+  },
+  "overlays": [],
+  "extra_filters": ["unsharp=3:3:1.5"],
+  "fit_with_padding": true,
+  "min_clip_duration": 5,
+  "max_clip_duration": 60
+}
