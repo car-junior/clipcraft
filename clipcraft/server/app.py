@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from clipcraft import __version__
+from clipcraft import __version__, setup_manager
 from clipcraft.server.events import BusLogHandler, bus
 from clipcraft.server.jobs import JobManager, LiveManager
 from clipcraft.settings import Settings, load_settings, save_settings, templates_dir
@@ -40,6 +40,11 @@ async def lifespan(app: FastAPI):
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     templates_dir()
+    setup_manager.add_bin_to_path()
+    setup_manager.tasks.publish = bus.publish
+    # Liga o Ollama em segundo plano se ele já estiver instalado
+    if setup_manager.ollama_exe() and not setup_manager.ollama_running():
+        setup_manager.start_ollama()
     yield
     lives.stop_all()
 
@@ -65,28 +70,99 @@ def ping():
 
 @app.get("/api/health")
 def health():
-    s = load_settings()
-    whisper_cache = Path.home() / ".cache" / "whisper"
-    cached = sorted(p.stem for p in whisper_cache.glob("*.pt")) if whisper_cache.exists() else []
+    ov = setup_manager.overview()
     return {
         "version": __version__,
-        "ffmpeg": shutil.which("ffmpeg"),
-        "ffprobe": shutil.which("ffprobe"),
-        "has_api_key": bool(s.api_key) or bool(s.base_url),
-        "whisper_cached": cached,
-        "output_dir": str(s.resolved_output_dir()),
+        "ffmpeg": ov["ffmpeg"]["path"],
+        "ready": ov["ready"],
+        "steps": ov["steps"],
+        "output_dir": str(load_settings().resolved_output_dir()),
     }
+
+
+# ---------------- instalação guiada ----------------
+@app.get("/api/setup")
+def setup_overview():
+    return setup_manager.overview()
+
+
+class ModelIn(BaseModel):
+    model: str = Field(min_length=2, max_length=120, pattern=r"^[A-Za-z0-9._\-/:]+$")
+
+
+def _task(t) -> dict:
+    from dataclasses import asdict
+
+    return asdict(t)
+
+
+@app.post("/api/setup/all")
+def setup_all():
+    return _task(setup_manager.install_everything())
+
+
+@app.post("/api/setup/ffmpeg")
+def setup_ffmpeg():
+    return _task(setup_manager.install_ffmpeg())
+
+
+@app.post("/api/setup/ollama")
+def setup_ollama():
+    return _task(setup_manager.install_ollama())
+
+
+@app.post("/api/setup/ollama/start")
+def setup_ollama_start():
+    return _task(setup_manager.start_ollama())
+
+
+@app.post("/api/setup/models/pull")
+def setup_pull(body: ModelIn):
+    return _task(setup_manager.pull_model(body.model.strip()))
+
+
+@app.post("/api/setup/models/select")
+def setup_select(body: ModelIn):
+    if not setup_manager.is_model_installed(body.model):
+        raise HTTPException(400, "Esse modelo ainda não foi baixado.")
+    if setup_manager.model_has_vision(body.model) is False:
+        raise HTTPException(400, "Esse modelo só entende texto e não consegue analisar os frames.")
+    s = load_settings()
+    s.vision_model = body.model
+    save_settings(s)
+    return setup_manager.overview()
+
+
+@app.post("/api/setup/models/delete")
+def setup_delete(body: ModelIn):
+    try:
+        setup_manager.delete_model(body.model)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+    s = load_settings()
+    if s.vision_model == body.model:
+        s.vision_model = ""
+        save_settings(s)
+    return setup_manager.overview()
+
+
+class WhisperIn(BaseModel):
+    model: str
+
+
+@app.post("/api/setup/whisper")
+def setup_whisper(body: WhisperIn):
+    if body.model not in {m["id"] for m in setup_manager.WHISPER_MODELS}:
+        raise HTTPException(400, "Modelo de transcrição desconhecido.")
+    return _task(setup_manager.download_whisper(body.model))
 
 
 # ---------------- configuracoes ----------------
 class SettingsIn(BaseModel):
-    api_key: str | None = None  # None = manter a atual
-    base_url: str = ""
-    vision_model: str = "gpt-4o-mini"
-    whisper_model: str = "base"
-    whisper_language: str = ""
-    output_dir: str = ""
-    keep_source_video: bool = True
+    # Tudo opcional: só o que vier é alterado.
+    whisper_language: str | None = None
+    output_dir: str | None = None
+    keep_source_video: bool | None = None
 
 
 @app.get("/api/settings")
@@ -96,28 +172,43 @@ def get_settings():
 
 @app.put("/api/settings")
 def put_settings(body: SettingsIn):
-    cur = load_settings()
-    data = body.model_dump()
-    if data["api_key"] is None:
-        data["api_key"] = cur.api_key
-    new = Settings(**data)
+    new = load_settings().model_copy(update=body.model_dump(exclude_none=True))
     save_settings(new)
     return new.public()
 
 
 @app.post("/api/settings/test")
 def test_ai():
+    """Manda uma imagem vermelha e pergunta a cor: confirma que o modelo enxerga."""
+    import base64
+    import io
+
+    from PIL import Image
+
     from clipcraft.analyzer import get_client
 
     s = load_settings()
+    if not s.vision_model:
+        return {"ok": False, "error": "Escolha um modelo de visão primeiro."}
+    buf = io.BytesIO()
+    Image.new("RGB", (96, 96), (220, 20, 20)).save(buf, format="JPEG")
+    img = base64.b64encode(buf.getvalue()).decode()
     try:
-        client = get_client(s.api_key or None, s.base_url or None)
+        if not s.base_url:
+            setup_manager.ensure_ollama_running(60)
+        client = get_client(s.api_key or "ollama", s.base_url or f"{setup_manager.OLLAMA_URL}/v1")
         r = client.chat.completions.create(
             model=s.vision_model,
-            messages=[{"role": "user", "content": "Responda só: ok"}],
-            max_tokens=5,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": "Qual é a cor desta imagem? Responda com uma palavra."},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}},
+            ]}],
+            max_tokens=30,
+            temperature=0,
         )
-        return {"ok": True, "reply": (r.choices[0].message.content or "").strip()}
+        reply = (r.choices[0].message.content or "").strip()
+        sees = any(w in reply.lower() for w in ("vermelh", "red", "rojo"))
+        return {"ok": True, "reply": reply, "sees": sees}
     except Exception as exc:
         return {"ok": False, "error": str(exc)[:400]}
 

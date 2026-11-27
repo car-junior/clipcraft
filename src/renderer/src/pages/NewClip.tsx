@@ -246,14 +246,24 @@ export function NewClipPage() {
               variant="primary"
               size="lg"
               className="mt-6 w-full"
-              disabled={!ready || !health?.ffmpeg}
+              disabled={!ready || !health?.ready}
               loading={sending}
               icon={<Wand2 className="size-5" />}
               onClick={submit}
             >
               Gerar clipes
             </Button>
-            {!ready && <p className="mt-3 text-center text-xs text-muted">Preencha os 3 passos para continuar.</p>}
+            {!health?.ready ? (
+              <p className="mt-3 text-center text-xs text-amber-200">
+                Antes, termine a{' '}
+                <button className="underline" onClick={() => go('settings')}>
+                  configuração
+                </button>
+                .
+              </p>
+            ) : (
+              !ready && <p className="mt-3 text-center text-xs text-muted">Preencha os 3 passos para continuar.</p>
+            )}
           </Card>
         </div>
       </div>

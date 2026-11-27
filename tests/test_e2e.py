@@ -42,7 +42,7 @@ def start_mock_ai(port: int) -> None:
         body = await req.json()
         content = body["messages"][0]["content"]
         text = content[0]["text"] if isinstance(content, list) else content
-        m = re.search(r"aproximadamente ([\d.]+)s a ([\d.]+)s", text)
+        m = re.search(r"entre ([\d.]+)s e ([\d.]+)s", text)
         if m:
             s, e = float(m.group(1)), float(m.group(2))
             answer = json.dumps({"relevant": s < 12, "score": 8.5, "reason": f"trecho {s:.0f}s",
@@ -86,6 +86,11 @@ def main() -> int:
     ai_port, port, token = free_port(), free_port(), "teste"
     start_mock_ai(ai_port)
     env = {**os.environ, "CLIPCRAFT_TOKEN": token}
+    # Aponta para a IA falsa (o app normalmente usa o Ollama local)
+    (tmp / "data").mkdir()
+    (tmp / "data" / "settings.json").write_text(json.dumps({
+        "api_key": "falsa", "base_url": f"http://127.0.0.1:{ai_port}/v1",
+        "vision_model": "mock", "whisper_model": "tiny"}), encoding="utf-8")
     server = subprocess.Popen([sys.executable, "-m", "clipcraft.server", "--port", str(port), "--data", str(tmp / "data")],
                               cwd=ROOT, env=env)
     base = f"http://127.0.0.1:{port}"
@@ -112,8 +117,6 @@ def main() -> int:
             assert e.code == 401
         print("ok  token obrigatório")
 
-        call("PUT", "/api/settings", {"api_key": "falsa", "base_url": f"http://127.0.0.1:{ai_port}/v1",
-                                      "vision_model": "mock", "whisper_model": "tiny"})
         assert call("POST", "/api/settings/test")["ok"]
         print("ok  teste de conexão com a IA")
 

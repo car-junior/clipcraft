@@ -16,6 +16,7 @@ from clipcraft.live_recorder import LiveRecorder, RecordingConfig
 from clipcraft.pipeline import STAGES, PipelineCancelled, PipelineConfig, is_url, run_pipeline
 from clipcraft.server.events import bus, set_current_job
 from clipcraft.settings import data_dir, load_settings, templates_dir
+from clipcraft import setup_manager
 from clipcraft.template import load_template
 
 logger = logging.getLogger("clipcraft")
@@ -200,15 +201,25 @@ class JobManager:
         try:
             template = load_template(templates_dir() / f"{job.template}.json")
             o = job.options
+            if not settings.base_url:  # IA local: garante Ollama ligado e modelo baixado
+                if not settings.vision_model:
+                    raise RuntimeError("Escolha um modelo de visão em Configurar.")
+                job.message = "Ligando a IA local…"
+                self._emit(job)
+                setup_manager.ensure_ollama_running(60)
+                if not setup_manager.is_model_installed(settings.vision_model):
+                    raise RuntimeError(f"O modelo {settings.vision_model} não está baixado. Baixe em Configurar.")
+                if setup_manager.model_has_vision(settings.vision_model) is False:
+                    raise RuntimeError(f"O modelo {settings.vision_model} não enxerga imagens. Escolha um modelo de visão em Configurar.")
             cfg = PipelineConfig(
                 source=job.source,
                 context=job.context,
                 template=template,
                 output_dir=Path(job.output_dir),
                 model=settings.vision_model,
-                api_key=settings.api_key or None,
-                base_url=settings.base_url or None,
-                whisper_model=template.whisper_model or settings.whisper_model,
+                api_key=settings.api_key or "ollama",
+                base_url=settings.base_url or f"{setup_manager.OLLAMA_URL}/v1",
+                whisper_model=settings.whisper_model or template.whisper_model,
                 whisper_language=template.whisper_language or settings.whisper_language or None,
                 use_audio=bool(o.get("use_audio", True)),
                 interval=float(o["interval"]),

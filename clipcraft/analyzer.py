@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 
@@ -57,19 +58,23 @@ def analyze_window(
         for f in selected
     ]
 
+    step = (window.end - window.start) / max(1, len(window.frames))
+    times = [window.start + window.frames.index(f) * step for f in selected]
+    frames_desc = ", ".join(f"imagem {i + 1} ≈ {t:.0f}s" for i, t in enumerate(times))
+
     text_block = ""
     if window_text:
-        text_block = f"\nTranscricao do audio nesta janela: \"{window_text}\"\n"
+        text_block = f'\nO que é falado neste trecho: "{window_text[:600]}"\n'
 
     prompt = (
-        f"Voce esta assistindo a um video. O usuario quer extrair clipes curtos sobre: '{context}'.\n"
-        f"Analise os frames desta janela de tempo (aproximadamente {window.start:.1f}s a {window.end:.1f}s)."
-        f"{text_block}"
-        f"Responda APENAS com um JSON no formato:\n"
-        f'{{"relevant": true/false, "score": 0-10, "reason": "breve descricao", '
-        f'"suggested_start": float, "suggested_end": float}}\n'
-        f"Use o contexto do usuario para decidir, combinando imagem e audio quando disponivel. "
-        f"Se nao for relevante, retorne relevant=false."
+        f"Você analisa trechos de vídeo para achar momentos para cortes curtos.\n"
+        f'O usuário quer: "{context}".\n'
+        f"Estas {len(selected)} imagens são do trecho entre {window.start:.0f}s e {window.end:.0f}s "
+        f"({frames_desc}).{text_block}\n"
+        f"O trecho mostra claramente o que o usuário quer? Seja rigoroso: só diga sim se aparecer de fato.\n"
+        f"Responda SOMENTE com JSON, sem texto antes ou depois:\n"
+        f'{{"relevant": true ou false, "score": nota de 0 a 10, "reason": "frase curta em português", '
+        f'"suggested_start": segundos, "suggested_end": segundos}}'
     )
 
     try:
@@ -84,17 +89,22 @@ def analyze_window(
                     ],
                 }
             ],
-            max_tokens=400,
+            max_tokens=300,
+            temperature=0.1,
+            response_format={"type": "json_object"},
         )
         text = response.choices[0].message.content or ""
-        text = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-        data = json.loads(text)
+        data = _parse_json(text)
 
         if not data.get("relevant"):
             return None
 
-        start = max(0.0, float(data.get("suggested_start", window.start)))
-        end = min(duration_hint, float(data.get("suggested_end", window.end)))
+        start = _num(data.get("suggested_start"), window.start)
+        end = _num(data.get("suggested_end"), window.end)
+        # Modelos pequenos às vezes inventam tempos fora do trecho: corrige.
+        if not (window.start - 3 <= start < end <= window.end + 3):
+            start, end = window.start, window.end
+        start, end = max(0.0, start), min(duration_hint, end)
         if end - start < template.min_clip_duration:
             end = min(duration_hint, start + template.min_clip_duration)
         if end - start > template.max_clip_duration:
@@ -103,12 +113,32 @@ def analyze_window(
         return ClipSuggestion(
             start=start,
             end=end,
-            score=float(data.get("score", 5)),
+            score=max(0.0, min(10.0, _num(data.get("score"), 5))),
             reason=str(data.get("reason", "")),
         )
-    except Exception as exc:
-        logger.warning("Falha ao analisar janela %s-%s: %s", window.start, window.end, exc)
+    except (ValueError, json.JSONDecodeError) as exc:
+        # Resposta fora do formato: ignora só esta janela.
+        logger.warning("Resposta inválida da IA em %.0fs–%.0fs: %s", window.start, window.end, exc)
         return None
+
+
+def _parse_json(text: str) -> dict:
+    """Aceita JSON puro, dentro de ``` ou com texto em volta."""
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", text, flags=re.S)
+        if not m:
+            raise ValueError(f"resposta sem JSON: {text[:120]!r}")
+        return json.loads(m.group(0))
+
+
+def _num(v, default: float) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return float(default)
 
 
 def merge_suggestions(

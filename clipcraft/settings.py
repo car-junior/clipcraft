@@ -19,9 +19,11 @@ def data_dir() -> Path:
 
 
 class Settings(BaseModel):
+    # A IA roda localmente no Ollama. base_url/api_key só existem para quem
+    # quiser apontar para outro servidor compatível (avançado, via settings.json).
     api_key: str = ""
     base_url: str = ""
-    vision_model: str = "gpt-4o-mini"
+    vision_model: str = ""  # tag do Ollama, ex.: qwen3-vl:8b-instruct
     whisper_model: str = "base"
     whisper_language: str = ""  # vazio = detectar
     output_dir: str = ""  # vazio = <data>/output
@@ -49,15 +51,13 @@ def load_settings() -> Settings:
     p = _path()
     if p.exists():
         try:
-            return Settings(**json.loads(p.read_text(encoding="utf-8")))
+            s = Settings(**json.loads(p.read_text(encoding="utf-8")))
+            if s.vision_model.startswith("gpt-") and not s.base_url:
+                s.vision_model = ""  # sobra da versão com IA na nuvem
+            return s
         except Exception:
             pass
-    # Primeira execucao: aproveita o .env, se houver
-    return Settings(
-        api_key=os.getenv("OPENAI_API_KEY", "") if os.getenv("OPENAI_API_KEY") != "sua-chave-aqui" else "",
-        base_url=os.getenv("OPENAI_BASE_URL", ""),
-        vision_model=os.getenv("VISION_MODEL", "gpt-4o-mini"),
-    )
+    return Settings()
 
 
 def save_settings(s: Settings) -> None:

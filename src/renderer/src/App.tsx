@@ -15,7 +15,7 @@ const NAV: { id: Page; label: string; icon: ReactNode }[] = [
   { id: 'clips', label: 'Clipes', icon: <Film className="size-5" /> },
   { id: 'lives', label: 'Lives', icon: <Radio className="size-5" /> },
   { id: 'templates', label: 'Templates', icon: <LayoutTemplate className="size-5" /> },
-  { id: 'settings', label: 'Ajustes', icon: <Settings2 className="size-5" /> }
+  { id: 'settings', label: 'Configurar', icon: <Settings2 className="size-5" /> }
 ]
 
 export function App() {
@@ -25,9 +25,12 @@ export function App() {
 
   const badge = (id: Page) => (id === 'queue' ? running : id === 'lives' ? recording : 0)
 
-  const problems: { text: string; action?: Page }[] = []
-  if (health && !health.ffmpeg) problems.push({ text: 'ffmpeg não foi encontrado. Instale com: winget install Gyan.FFmpeg' })
-  if (health && !health.has_api_key) problems.push({ text: 'Falta configurar a chave da IA de visão.', action: 'settings' })
+  const STEP_NAMES = { ffmpeg: 'ffmpeg', ollama: 'Ollama', model: 'modelo de visão', whisper: 'Whisper' } as const
+  const missing = health ? (Object.keys(STEP_NAMES) as (keyof typeof STEP_NAMES)[]).filter((k) => !health.steps[k]) : []
+  const problems: { text: string; action?: Page }[] =
+    missing.length && page !== 'settings'
+      ? [{ text: `Falta configurar: ${missing.map((k) => STEP_NAMES[k]).join(', ')}.`, action: 'settings' }]
+      : []
 
   return (
     <div className="flex h-full">

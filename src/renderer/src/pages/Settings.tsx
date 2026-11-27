@@ -1,56 +1,117 @@
-import { useEffect, useState } from 'react'
-import { CheckCircle2, FolderOpen, KeyRound, PlugZap, Save, XCircle } from 'lucide-react'
-import { api, bridge } from '../lib/api'
+import { useState, type ReactNode } from 'react'
+import { Check, Cpu, Download, FileVideo, FolderOpen, Loader2, Mic, Play, PlugZap, Sparkles, Trash2, Wand2, XCircle } from 'lucide-react'
+import { api, bridge, type SetupTask } from '../lib/api'
 import { useStore } from '../lib/store'
-import { Badge, Button, Card, Field, Input, PageHeader, Select, Toggle } from '../components/ui'
+import { Badge, Button, Card, Field, Input, PageHeader, Progress, Select, Toggle, cx } from '../components/ui'
 
-const PROVIDERS = [
-  { label: 'OpenAI', url: '', model: 'gpt-4o-mini' },
-  { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash' },
-  { label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai/', model: 'gemini-2.5-flash' },
-  { label: 'Groq', url: 'https://api.groq.com/openai/v1', model: 'meta-llama/llama-4-scout-17b-16e-instruct' },
-  { label: 'Ollama (local)', url: 'http://localhost:11434/v1', model: 'llava' }
-]
+/** Barra de progresso de uma instalação em andamento (ou o erro dela). */
+function TaskLine({ task }: { task?: SetupTask }) {
+  if (!task) return null
+  if (task.status === 'error')
+    return (
+      <p className="mt-3 flex gap-2 rounded-lg bg-red-500/10 p-2.5 text-sm text-red-300">
+        <XCircle className="size-4 shrink-0" /> {task.error}
+      </p>
+    )
+  if (task.status !== 'running') return null
+  return (
+    <div className="mt-3 space-y-1.5">
+      {task.progress === null ? (
+        <div className="h-2 overflow-hidden rounded-full bg-line/70">
+          <div className="bar-running h-full w-full" />
+        </div>
+      ) : (
+        <Progress value={task.progress} running />
+      )}
+      <p className="text-xs text-muted">{task.message}</p>
+    </div>
+  )
+}
 
-const WHISPER = [
-  ['tiny', 'tiny · mais rápido (75 MB)'],
-  ['base', 'base · equilibrado (140 MB)'],
-  ['small', 'small · melhor (460 MB)'],
-  ['medium', 'medium · ótimo, lento (1,5 GB)'],
-  ['large-v3', 'large-v3 · máximo (3 GB, ideal com GPU)']
-]
+function StepCard({
+  n,
+  done,
+  icon,
+  title,
+  text,
+  status,
+  action,
+  children
+}: {
+  n: number
+  done: boolean
+  icon: ReactNode
+  title: string
+  text: string
+  status?: ReactNode
+  action?: ReactNode
+  children?: ReactNode
+}) {
+  return (
+    <Card className={cx('p-5 sm:p-6', done && 'border-emerald-500/20')}>
+      <div className="flex flex-wrap items-start gap-4">
+        <span
+          className={cx(
+            'grid size-10 shrink-0 place-items-center rounded-xl',
+            done ? 'bg-emerald-500/15 text-emerald-300' : 'bg-panel-2 text-accent'
+          )}
+        >
+          {done ? <Check className="size-5" /> : icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted">Passo {n}</span>
+            {status}
+          </div>
+          <h2 className="mt-0.5 text-lg font-semibold">{title}</h2>
+          <p className="text-sm text-muted">{text}</p>
+        </div>
+        {action && <div className="shrink-0">{action}</div>}
+      </div>
+      {children}
+    </Card>
+  )
+}
 
 export function SettingsPage() {
-  const { settings, health, reloadSettings, reloadHealth, toast } = useStore()
-  const [form, setForm] = useState(settings)
-  const [key, setKey] = useState('')
-  const [saving, setSaving] = useState(false)
+  const { setup, tasks, settings, reloadSetup, reloadSettings, toast } = useStore()
   const [testing, setTesting] = useState(false)
-  const [test, setTest] = useState<{ ok: boolean; reply?: string; error?: string } | null>(null)
+  const [test, setTest] = useState<{ ok: boolean; reply?: string; error?: string; sees?: boolean } | null>(null)
+  const [custom, setCustom] = useState('')
+  const [showCustom, setShowCustom] = useState(false)
 
-  useEffect(() => setForm(settings), [settings])
-  if (!form) return null
+  if (!setup || !settings) {
+    return (
+      <div className="grid h-64 place-items-center text-muted">
+        <Loader2 className="size-6 animate-spin" />
+      </div>
+    )
+  }
 
-  const provider = PROVIDERS.find((p) => p.url === form.base_url)?.label ?? 'Outro'
-
-  const save = async () => {
-    setSaving(true)
+  const run = async (fn: () => Promise<unknown>) => {
     try {
-      await api.saveSettings({ ...form, api_key: key ? key : null })
-      setKey('')
-      await Promise.all([reloadSettings(), reloadHealth()])
-      toast('Ajustes salvos', 'ok')
-      return true
+      await fn()
+      await reloadSetup()
     } catch (e) {
       toast((e as Error).message, 'error')
-      return false
-    } finally {
-      setSaving(false)
+    }
+  }
+  const busy = (id: string) => tasks[id]?.status === 'running'
+  const { steps } = setup
+  const doneCount = Object.values(steps).filter(Boolean).length
+  const installed = new Set(setup.ollama.models.map((m) => m.id))
+  const extraModels = setup.ollama.models.filter((m) => !setup.vision.catalog.some((c) => c.id === m.id))
+
+  const savePref = async (p: Parameters<typeof api.saveSettings>[0]) => {
+    try {
+      await api.saveSettings(p)
+      await reloadSettings()
+    } catch (e) {
+      toast((e as Error).message, 'error')
     }
   }
 
   const runTest = async () => {
-    if (!(await save())) return
     setTesting(true)
     setTest(null)
     try {
@@ -62,126 +123,301 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Ajustes" subtitle="IA de visão, transcrição e onde os arquivos ficam." />
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Card className="space-y-4 p-5 sm:p-6">
-          <h2 className="flex items-center gap-2 font-semibold">
-            <KeyRound className="size-4 text-accent" /> IA de visão
-          </h2>
-          <p className="text-sm text-muted">
-            É a IA que olha os frames e decide o que combina com o seu contexto. Funciona com qualquer serviço compatível com a API da OpenAI que aceite
-            imagens.
-          </p>
-          <Field label="Serviço">
-            <Select
-              value={provider}
-              onChange={(e) => {
-                const p = PROVIDERS.find((x) => x.label === e.target.value)
-                if (p) setForm({ ...form, base_url: p.url, vision_model: p.model })
-              }}
-            >
-              {PROVIDERS.map((p) => (
-                <option key={p.label}>{p.label}</option>
-              ))}
-              <option>Outro</option>
-            </Select>
-          </Field>
-          {provider === 'Outro' && (
-            <Field label="Endereço da API (base URL)">
-              <Input value={form.base_url} placeholder="https://…/v1" onChange={(e) => setForm({ ...form, base_url: e.target.value })} />
-            </Field>
-          )}
-          <Field
-            label="Chave da API"
-            hint={form.has_api_key ? `Uma chave já está salva (${form.api_key_hint || 'oculta'}). Deixe em branco para mantê-la.` : 'Fica salva só neste computador.'}
-          >
-            <Input type="password" value={key} placeholder={form.has_api_key ? '••••••••••••' : 'cole sua chave aqui'} onChange={(e) => setKey(e.target.value)} />
-          </Field>
-          <Field label="Modelo" hint="Use um modelo com visão. Modelos rápidos e baratos funcionam bem.">
-            <Input value={form.vision_model} onChange={(e) => setForm({ ...form, vision_model: e.target.value })} />
-          </Field>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" loading={saving && !testing} icon={<Save className="size-4" />} onClick={save}>
-              Salvar
-            </Button>
-            <Button loading={testing} icon={<PlugZap className="size-4" />} onClick={runTest}>
-              Salvar e testar
-            </Button>
+      <PageHeader
+        title="Configurar"
+        subtitle="Tudo roda no seu computador, sem conta e sem chave. O app baixa e instala o que faltar."
+      />
+
+      {/* Resumo + instalar tudo */}
+      <Card className="mb-5 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-4 p-5 sm:p-6">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-semibold">
+              {setup.ready ? 'Tudo pronto para cortar vídeos' : `${doneCount} de 4 passos prontos`}
+            </h2>
+            <p className="text-sm text-muted">
+              {setup.ready
+                ? `Usando ${setup.vision.selected} para enxergar os vídeos e Whisper ${setup.whisper.selected} para ouvir.`
+                : 'Clique em “Instalar tudo” e espere. Os downloads podem levar alguns minutos.'}
+            </p>
           </div>
-          {test && (
-            <div className={`flex gap-2 rounded-xl p-3 text-sm ${test.ok ? 'bg-emerald-500/10 text-emerald-200' : 'bg-red-500/10 text-red-200'}`}>
-              {test.ok ? <CheckCircle2 className="size-5 shrink-0" /> : <XCircle className="size-5 shrink-0" />}
-              <span className="break-words">{test.ok ? `Funcionando! Resposta: “${test.reply}”` : test.error}</span>
+          {setup.ready ? (
+            <Button loading={testing} icon={<PlugZap className="size-4" />} onClick={runTest}>
+              Testar a IA
+            </Button>
+          ) : (
+            <Button variant="primary" size="lg" loading={busy('all')} icon={<Wand2 className="size-5" />} onClick={() => run(api.installAll)}>
+              Instalar tudo
+            </Button>
+          )}
+        </div>
+        <div className="h-1.5 bg-line/60">
+          <div className="h-full bg-gradient-to-r from-accent to-accent-2 transition-all" style={{ width: `${(doneCount / 4) * 100}%` }} />
+        </div>
+        {(busy('all') || tasks.all?.status === 'error') && (
+          <div className="px-5 pb-5 sm:px-6">
+            <TaskLine task={tasks.all} />
+          </div>
+        )}
+        {test && (
+          <div className={cx('m-5 mt-0 flex gap-2 rounded-xl p-3 text-sm sm:m-6 sm:mt-0', test.ok ? 'bg-emerald-500/10 text-emerald-200' : 'bg-red-500/10 text-red-200')}>
+            {test.ok ? <Check className="size-5 shrink-0" /> : <XCircle className="size-5 shrink-0" />}
+            <span className="break-words">{!test.ok
+                ? test.error
+                : test.sees
+                  ? `Funcionando! Mostramos uma imagem vermelha e a IA respondeu “${test.reply}”.`
+                  : `A IA respondeu, mas pode não estar enxergando bem as imagens (resposta: “${test.reply || 'vazia'}”). Tente outro modelo.`}</span>
+          </div>
+        )}
+      </Card>
+
+      <div className="space-y-4">
+        {/* 1. ffmpeg */}
+        <StepCard
+          n={1}
+          done={steps.ffmpeg}
+          icon={<FileVideo className="size-5" />}
+          title="Ferramenta de vídeo (ffmpeg)"
+          text="É ela que corta, redimensiona e coloca as legendas nos clipes."
+          status={steps.ffmpeg ? <Badge tone="ok">instalado</Badge> : <Badge tone="warn">falta</Badge>}
+          action={
+            !steps.ffmpeg && (
+              <Button icon={<Download className="size-4" />} loading={busy('ffmpeg')} onClick={() => run(api.installFfmpeg)}>
+                Instalar (~100 MB)
+              </Button>
+            )
+          }
+        >
+          <TaskLine task={tasks.ffmpeg} />
+        </StepCard>
+
+        {/* 2. Ollama */}
+        <StepCard
+          n={2}
+          done={steps.ollama && setup.ollama.running}
+          icon={<Cpu className="size-5" />}
+          title="Motor de IA local (Ollama)"
+          text="Roda os modelos de inteligência artificial no seu computador, de graça e sem internet."
+          status={
+            setup.ollama.running ? (
+              <Badge tone="ok">rodando{setup.ollama.version ? ` · v${setup.ollama.version}` : ''}</Badge>
+            ) : setup.ollama.installed ? (
+              <Badge tone="warn">desligado</Badge>
+            ) : (
+              <Badge tone="warn">falta</Badge>
+            )
+          }
+          action={
+            !setup.ollama.installed ? (
+              <Button icon={<Download className="size-4" />} loading={busy('ollama')} onClick={() => run(api.installOllama)}>
+                Instalar
+              </Button>
+            ) : (
+              !setup.ollama.running && (
+                <Button icon={<Play className="size-4" />} loading={busy('ollama')} onClick={() => run(api.startOllama)}>
+                  Ligar
+                </Button>
+              )
+            )
+          }
+        >
+          <TaskLine task={tasks.ollama} />
+        </StepCard>
+
+        {/* 3. Modelo de visão */}
+        <StepCard
+          n={3}
+          done={steps.model}
+          icon={<Sparkles className="size-5" />}
+          title="Modelo que enxerga o vídeo"
+          text="Ele olha os frames e decide se o momento combina com o que você pediu. Escolha um: o app baixa e já passa a usar."
+          status={steps.model ? <Badge tone="ok">{setup.vision.selected}</Badge> : <Badge tone="warn">escolha um</Badge>}
+        >
+          {!setup.ollama.running && (
+            <p className="mt-4 rounded-lg bg-amber-500/10 p-2.5 text-sm text-amber-200">Ligue o Ollama (passo 2) para baixar modelos.</p>
+          )}
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {setup.vision.catalog.map((m) => {
+              const has = installed.has(m.id)
+              const using = setup.vision.selected === m.id && has
+              const tid = `model:${m.id}`
+              return (
+                <div
+                  key={m.id}
+                  className={cx(
+                    'flex flex-col rounded-xl border p-4 transition',
+                    using ? 'border-accent bg-accent/10 ring-2 ring-accent/25' : 'border-line'
+                  )}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold">{m.name}</span>
+                    <Badge tone={m.recommended ? 'accent' : 'default'}>{m.tier}</Badge>
+                    <span className="ml-auto text-xs text-muted">{m.size_gb} GB</span>
+                  </div>
+                  <p className="mt-1.5 flex-1 text-sm text-muted">{m.description}</p>
+                  <div className="mt-3 flex items-center gap-2">
+                    {using ? (
+                      <Badge tone="ok">
+                        <Check className="size-3" /> Em uso
+                      </Badge>
+                    ) : has ? (
+                      <Button size="sm" variant="primary" onClick={() => run(() => api.selectModel(m.id))}>
+                        Usar este
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant={m.recommended ? 'primary' : 'secondary'}
+                        icon={<Download className="size-4" />}
+                        disabled={!setup.ollama.running}
+                        loading={busy(tid)}
+                        onClick={() => run(() => api.pullModel(m.id))}
+                      >
+                        Baixar e usar
+                      </Button>
+                    )}
+                    {has && (
+                      <button
+                        title="Apagar do computador"
+                        className="ml-auto text-muted hover:text-red-300"
+                        onClick={() => confirm(`Apagar ${m.name} do computador? (${m.size_gb} GB)`) && run(() => api.deleteModel(m.id))}
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    )}
+                  </div>
+                  <TaskLine task={tasks[tid]} />
+                </div>
+              )
+            })}
+          </div>
+
+          {extraModels.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-2 text-sm font-medium">Outros modelos no seu Ollama</p>
+              <div className="flex flex-wrap gap-2">
+                {extraModels.map((m) => (
+                  <button
+                    key={m.id}
+                    disabled={m.vision === false}
+                    title={m.vision === false ? 'Este modelo só entende texto: não serve para analisar vídeo' : 'Usar este modelo'}
+                    onClick={() => run(() => api.selectModel(m.id))}
+                    className={cx(
+                      'rounded-full border px-3 py-1.5 text-sm transition disabled:cursor-not-allowed disabled:opacity-50',
+                      setup.vision.selected === m.id ? 'border-accent bg-accent/10' : 'border-line text-muted hover:text-white'
+                    )}
+                  >
+                    {setup.vision.selected === m.id && <Check className="mr-1 inline size-3.5" />}
+                    {m.id} <span className="text-xs opacity-60">{m.size_gb} GB{m.vision === false ? ' · só texto' : ''}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1.5 text-xs text-muted">Só funcionam modelos que entendem imagens (visão). Modelos só de texto não enxergam os frames.</p>
             </div>
           )}
-        </Card>
 
-        <div className="space-y-5">
-          <Card className="space-y-4 p-5 sm:p-6">
-            <h2 className="font-semibold">Transcrição (Whisper, roda no seu PC)</h2>
-            <Field label="Modelo padrão" hint="Baixado automaticamente no primeiro uso. Templates podem sobrescrever.">
-              <Select value={form.whisper_model} onChange={(e) => setForm({ ...form, whisper_model: e.target.value })}>
-                {WHISPER.map(([v, l]) => (
-                  <option key={v} value={v}>
-                    {l}
-                    {health?.whisper_cached.includes(v) ? ' ✓ baixado' : ''}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Idioma padrão">
-              <Select value={form.whisper_language} onChange={(e) => setForm({ ...form, whisper_language: e.target.value })}>
+          <button className="mt-4 text-sm text-accent hover:underline" onClick={() => setShowCustom(!showCustom)}>
+            {showCustom ? 'Fechar' : 'Baixar outro modelo pelo nome'}
+          </button>
+          {showCustom && (
+            <div className="mt-2 flex gap-2">
+              <Input placeholder="ex.: qwen2.5vl:7b" value={custom} onChange={(e) => setCustom(e.target.value)} />
+              <Button
+                icon={<Download className="size-4" />}
+                disabled={!custom.trim() || !setup.ollama.running}
+                loading={busy(`model:${custom.trim()}`)}
+                onClick={() => run(() => api.pullModel(custom.trim()))}
+              >
+                Baixar
+              </Button>
+            </div>
+          )}
+          {custom.trim() && <TaskLine task={tasks[`model:${custom.trim()}`]} />}
+        </StepCard>
+
+        {/* 4. Whisper */}
+        <StepCard
+          n={4}
+          done={steps.whisper}
+          icon={<Mic className="size-5" />}
+          title="Modelo que ouve o vídeo (Whisper)"
+          text="Transcreve a fala para fazer as legendas e ajudar a IA a entender o momento."
+          status={steps.whisper ? <Badge tone="ok">{setup.whisper.selected}</Badge> : <Badge tone="warn">baixar</Badge>}
+        >
+          <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {setup.whisper.catalog.map((m) => {
+              const has = setup.whisper.downloaded.includes(m.id)
+              const using = setup.whisper.selected === m.id && has
+              const tid = `whisper:${m.id}`
+              return (
+                <button
+                  key={m.id}
+                  disabled={busy(tid)}
+                  onClick={() => run(() => api.downloadWhisper(m.id))}
+                  className={cx(
+                    'rounded-xl border p-3.5 text-left transition',
+                    using ? 'border-accent bg-accent/10 ring-2 ring-accent/25' : 'border-line hover:border-accent/50'
+                  )}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">{m.name}</span>
+                    {m.recommended && <Badge tone="accent">Recomendado</Badge>}
+                    <span className="ml-auto text-xs text-muted">{m.size_mb >= 1000 ? `${(m.size_mb / 1000).toFixed(1)} GB` : `${m.size_mb} MB`}</span>
+                  </div>
+                  <p className="mt-1 text-xs text-muted">{m.description}</p>
+                  <p className="mt-2 text-xs font-medium">
+                    {using ? (
+                      <span className="text-emerald-300">✓ Em uso</span>
+                    ) : has ? (
+                      <span className="text-accent">Clique para usar</span>
+                    ) : busy(tid) ? (
+                      <span className="text-muted">Baixando…</span>
+                    ) : (
+                      <span className="text-muted">Clique para baixar e usar</span>
+                    )}
+                  </p>
+                  <TaskLine task={tasks[tid]} />
+                </button>
+              )
+            })}
+          </div>
+        </StepCard>
+
+        {/* Preferências */}
+        <Card className="space-y-4 p-5 sm:p-6">
+          <h2 className="text-lg font-semibold">Preferências</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Idioma da fala" hint="Deixe em “detectar” se os vídeos variam.">
+              <Select value={settings.whisper_language} onChange={(e) => savePref({ whisper_language: e.target.value })}>
                 <option value="">Detectar sozinho</option>
                 <option value="pt">Português</option>
                 <option value="en">Inglês</option>
                 <option value="es">Espanhol</option>
               </Select>
             </Field>
-          </Card>
-
-          <Card className="space-y-4 p-5 sm:p-6">
-            <h2 className="font-semibold">Arquivos</h2>
-            <Field label="Pasta dos clipes" hint={`Atual: ${form.resolved_output_dir}`}>
+            <Field label="Pasta dos clipes" hint={settings.resolved_output_dir}>
               <div className="flex gap-2">
-                <Input value={form.output_dir} placeholder="Padrão do app" onChange={(e) => setForm({ ...form, output_dir: e.target.value })} />
                 <Button
+                  className="flex-1"
                   icon={<FolderOpen className="size-4" />}
                   onClick={async () => {
                     const p = await bridge.openFolder()
-                    if (p) setForm({ ...form, output_dir: p })
+                    if (p) savePref({ output_dir: p })
                   }}
-                />
+                >
+                  Trocar pasta
+                </Button>
+                <Button onClick={() => bridge.openPath(settings.resolved_output_dir)}>Abrir</Button>
               </div>
             </Field>
-            <Toggle
-              checked={form.keep_source_video}
-              onChange={(v) => setForm({ ...form, keep_source_video: v })}
-              label="Guardar o vídeo baixado"
-              hint="Desligue para economizar espaço; o original é apagado depois dos cortes."
-            />
-            <Button size="sm" icon={<FolderOpen className="size-4" />} onClick={() => bridge.openPath(form.resolved_output_dir)}>
-              Abrir pasta
-            </Button>
-          </Card>
-
-          <Card className="space-y-3 p-5 sm:p-6">
-            <h2 className="font-semibold">Sistema</h2>
-            {[
-              ['ffmpeg', health?.ffmpeg],
-              ['ffprobe', health?.ffprobe]
-            ].map(([k, v]) => (
-              <div key={k} className="flex items-center justify-between gap-3 text-sm">
-                <span>{k}</span>
-                {v ? <Badge tone="ok">encontrado</Badge> : <Badge tone="error">não encontrado</Badge>}
-              </div>
-            ))}
-            {!health?.ffmpeg && (
-              <p className="text-xs text-muted">
-                Instale no PowerShell: <code className="rounded bg-bg px-1.5 py-0.5">winget install Gyan.FFmpeg</code> e reinicie o app.
-              </p>
-            )}
-          </Card>
-        </div>
+          </div>
+          <Toggle
+            checked={settings.keep_source_video}
+            onChange={(v) => savePref({ keep_source_video: v })}
+            label="Guardar o vídeo original baixado"
+            hint="Desligue para economizar espaço: o original é apagado depois dos cortes."
+          />
+        </Card>
       </div>
     </>
   )

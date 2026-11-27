@@ -136,22 +136,33 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
     # 4. Analise
     client = get_client(config.api_key, config.base_url)
     suggestions: list[ClipSuggestion] = []
+    errors: list[str] = []
     for idx, win in enumerate(windows, 1):
         report("analyze", (idx - 1) / max(1, len(windows)),
                f"Analisando {idx}/{len(windows)} ({win.start:.0f}s–{win.end:.0f}s)")
         window_text = transcription.text_in_range(win.start, win.end) if transcription else ""
-        sugg = analyze_window(
-            client=client,
-            model=config.model,
-            window=win,
-            context=config.context,
-            duration_hint=duration,
-            template=config.template,
-            window_text=window_text,
-        )
+        try:
+            sugg = analyze_window(
+                client=client,
+                model=config.model,
+                window=win,
+                context=config.context,
+                duration_hint=duration,
+                template=config.template,
+                window_text=window_text,
+            )
+        except Exception as exc:  # erro de conexão/modelo: tenta as próximas, desiste se todas falharem
+            errors.append(str(exc))
+            logger.warning("Falha ao analisar %.0fs–%.0fs: %s", win.start, win.end, exc)
+            if len(errors) >= 3 and len(errors) == idx:
+                raise RuntimeError(f"A IA não está respondendo: {errors[0][:300]}")
+            continue
         if sugg and sugg.score >= config.score_threshold:
             suggestions.append(sugg)
             logger.info("Encontrado: %.0fs–%.0fs nota %.1f — %s", sugg.start, sugg.end, sugg.score, sugg.reason)
+
+    if windows and len(errors) == len(windows):
+        raise RuntimeError(f"A IA não respondeu em nenhum trecho: {errors[0][:300]}")
 
     merged = merge_suggestions(suggestions)
     for s in merged:  # mesclar pode passar do limite do template

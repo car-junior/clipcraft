@@ -127,24 +127,65 @@ export interface Template {
 }
 
 export interface Settings {
-  base_url: string
   vision_model: string
   whisper_model: string
   whisper_language: string
   output_dir: string
   keep_source_video: boolean
-  has_api_key: boolean
-  api_key_hint: string
   resolved_output_dir: string
 }
+
+export type StepId = 'ffmpeg' | 'ollama' | 'model' | 'whisper'
 
 export interface Health {
   version: string
   ffmpeg: string | null
-  ffprobe: string | null
-  has_api_key: boolean
-  whisper_cached: string[]
+  ready: boolean
+  steps: Record<StepId, boolean>
   output_dir: string
+}
+
+export interface SetupTask {
+  id: string
+  label: string
+  status: 'running' | 'done' | 'error'
+  progress: number | null
+  message: string
+  error: string | null
+  started_at: number
+}
+
+export interface VisionModel {
+  id: string
+  name: string
+  size_gb: number
+  tier: string
+  description: string
+  recommended?: boolean
+}
+
+export interface WhisperModel {
+  id: string
+  name: string
+  size_mb: number
+  description: string
+  recommended?: boolean
+}
+
+export interface SetupOverview {
+  ffmpeg: { installed: boolean; path: string | null; portable: boolean }
+  ollama: {
+    installed: boolean
+    path: string | null
+    running: boolean
+    version: string | null
+    models: { id: string; size_gb: number; families: string[]; vision: boolean | null }[]
+  }
+  whisper: { downloaded: string[]; selected: string; catalog: WhisperModel[] }
+  vision: { selected: string; catalog: VisionModel[]; default: string }
+  steps: Record<StepId, boolean>
+  ready: boolean
+  running_tasks: SetupTask[]
 }
 
 let base = ''
@@ -188,8 +229,18 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 export const api = {
   health: () => req<Health>('GET', '/api/health'),
   settings: () => req<Settings>('GET', '/api/settings'),
-  saveSettings: (s: Partial<Settings> & { api_key?: string | null }) => req<Settings>('PUT', '/api/settings', s),
-  testAi: () => req<{ ok: boolean; reply?: string; error?: string }>('POST', '/api/settings/test'),
+  saveSettings: (s: Partial<Pick<Settings, 'whisper_language' | 'output_dir' | 'keep_source_video'>>) =>
+    req<Settings>('PUT', '/api/settings', s),
+  setup: () => req<SetupOverview>('GET', '/api/setup'),
+  installAll: () => req<SetupTask>('POST', '/api/setup/all'),
+  installFfmpeg: () => req<SetupTask>('POST', '/api/setup/ffmpeg'),
+  installOllama: () => req<SetupTask>('POST', '/api/setup/ollama'),
+  startOllama: () => req<SetupTask>('POST', '/api/setup/ollama/start'),
+  pullModel: (model: string) => req<SetupTask>('POST', '/api/setup/models/pull', { model }),
+  selectModel: (model: string) => req<SetupOverview>('POST', '/api/setup/models/select', { model }),
+  deleteModel: (model: string) => req<SetupOverview>('POST', '/api/setup/models/delete', { model }),
+  downloadWhisper: (model: string) => req<SetupTask>('POST', '/api/setup/whisper', { model }),
+  testAi: () => req<{ ok: boolean; reply?: string; error?: string; sees?: boolean }>('POST', '/api/settings/test'),
   templates: () => req<Template[]>('GET', '/api/templates'),
   saveTemplate: (originalName: string, t: Template) =>
     req<Template>('PUT', `/api/templates/${encodeURIComponent(originalName)}`, t),
