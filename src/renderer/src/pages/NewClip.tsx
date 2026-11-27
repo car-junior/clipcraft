@@ -336,12 +336,6 @@ export function NewClipPage() {
                 <Field label="Olhar um frame a cada" hint="Menor = mais preciso e mais lento.">
                   <Slider value={opts.interval} min={0.5} max={10} step={0.5} format={(v) => `${v}s`} onChange={(v) => setOpts({ ...opts, interval: v })} />
                 </Field>
-                <Field label="Tamanho do trecho analisado">
-                  <Slider value={opts.window} min={4} max={60} format={(v) => `${v}s`} onChange={(v) => setOpts({ ...opts, window: v, stride: Math.min(opts.stride, v) })} />
-                </Field>
-                <Field label="Avanço entre trechos">
-                  <Slider value={opts.stride} min={1} max={opts.window} format={(v) => `${v}s`} onChange={(v) => setOpts({ ...opts, stride: v })} />
-                </Field>
                 <div className="pt-6">
                   <Toggle checked={opts.use_audio} onChange={(v) => setOpts({ ...opts, use_audio: v })} label="Usar o áudio na análise" hint="Transcreve com Whisper e manda o texto junto com os frames." />
                 </div>

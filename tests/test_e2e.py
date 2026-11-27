@@ -42,11 +42,12 @@ def start_mock_ai(port: int) -> None:
         body = await req.json()
         content = body["messages"][0]["content"]
         text = content[0]["text"] if isinstance(content, list) else content
-        m = re.search(r"entre ([\d.]+)s e ([\d.]+)s", text)
+        m = re.search(r"\(1 ≈ ([\d.]+)s", text)  # varredura em grade (analyzer.analyze_window)
         if m:
-            s, e = float(m.group(1)), float(m.group(2))
-            answer = json.dumps({"relevant": s < 12, "score": 8.5, "reason": f"trecho {s:.0f}s",
-                                 "suggested_start": s, "suggested_end": e})
+            s = float(m.group(1))
+            answer = json.dumps({"relevant": s < 12, "score": 8.5, "tiles": [1, 2]})
+        elif "diga o que esta grade" in text:  # motivo dos escolhidos (describe_moment)
+            answer = json.dumps({"reason": "carro batendo na parede"})
         elif "narrador" in text:
             answer = "Olha só que momento incrível, ninguém esperava por isso!"
         else:

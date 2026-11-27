@@ -36,6 +36,98 @@ def get_client(api_key: str | None = None, base_url: str | None = None) -> OpenA
     )
 
 
+GRID_FRAMES = 4  # frames por pergunta (grade 2x2)
+
+
+def _ollama_root(client: OpenAI) -> str | None:
+    base = str(client.base_url).rstrip("/")
+    return base[: -len("/v1")] if base.endswith("/v1") and ":11434" in base else None
+
+
+def make_grid(frames: list, cell: tuple[int, int] = (640, 360)) -> str:
+    """Junta até 4 frames numa imagem 2x2 numerada (1 a 4). Retorna JPEG em base64.
+
+    Cada imagem custa ~1000 tokens de leitura no Ollama, qualquer que seja o tamanho;
+    uma grade com 4 frames custa o mesmo que 1 frame — por isso é ~4x mais rápido.
+    """
+    import base64
+    import io
+
+    from PIL import Image, ImageDraw
+
+    g = Image.new("RGB", (cell[0] * 2, cell[1] * 2))
+    d = ImageDraw.Draw(g)
+    for i, f in enumerate(frames[:GRID_FRAMES]):
+        im = Image.open(f).convert("RGB").resize(cell)
+        x, y = (i % 2) * cell[0], (i // 2) * cell[1]
+        g.paste(im, (x, y))
+        d.rectangle([x, y, x + 46, y + 30], fill=(0, 0, 0))
+        d.text((x + 8, y + 6), str(i + 1), fill=(255, 255, 0))
+    buf = io.BytesIO()
+    g.save(buf, format="JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def _vision_json(client: OpenAI, model: str, prompt: str, images_b64: list[str], schema: dict, max_tokens: int) -> dict:
+    """Igual a _vision_json_once, com uma nova tentativa se o servidor falhar ou vier vazio."""
+    try:
+        return _vision_json_once(client, model, prompt, images_b64, schema, max_tokens)
+    except (RuntimeError, ValueError) as exc:
+        logger.info("Repetindo pergunta à IA (%s)", str(exc)[:80])
+        import time
+
+        time.sleep(1.5)
+        return _vision_json_once(client, model, prompt, images_b64, schema, max_tokens)
+
+
+def _vision_json_once(client: OpenAI, model: str, prompt: str, images_b64: list[str], schema: dict, max_tokens: int) -> dict:
+    """Pergunta com imagens e resposta em JSON. No Ollama usa a API nativa (contexto menor =
+    cabe mais na placa de vídeo, sem "raciocínio"); fora dele, a API compatível com OpenAI."""
+    root = _ollama_root(client)
+    if root:
+        import requests
+
+        body = {"model": model, "stream": False, "format": schema, "think": False, "keep_alive": "15m",
+                "messages": [{"role": "user", "content": prompt, "images": images_b64}],
+                "options": {"temperature": 0, "num_predict": max_tokens, "num_ctx": 4096}}
+        r = requests.post(f"{root}/api/chat", json=body, timeout=300)
+        if r.status_code == 400 and "think" in r.text:
+            body.pop("think")
+            r = requests.post(f"{root}/api/chat", json=body, timeout=300)
+        if not r.ok:
+            raise RuntimeError(f"Ollama {r.status_code}: {r.text[:200]}")
+        d = r.json()
+        content = d.get("message", {}).get("content", "")
+        if not content.strip():
+            raise ValueError(f"resposta vazia (done_reason={d.get('done_reason')}, tokens={d.get('eval_count')})")
+        return _parse_json(content)
+    content = [{"type": "text", "text": prompt}] + [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b}"}} for b in images_b64
+    ]
+    try:
+        resp = client.chat.completions.create(
+            model=model, messages=[{"role": "user", "content": content}], max_tokens=max_tokens, temperature=0,
+            response_format={"type": "json_schema", "json_schema": {"name": "r", "schema": schema}},
+        )
+    except BadRequestError:
+        resp = client.chat.completions.create(
+            model=model, messages=[{"role": "user", "content": content}], max_tokens=max_tokens, temperature=0,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json(resp.choices[0].message.content or "")
+
+
+GRID_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "relevant": {"type": "boolean"},
+        "score": {"type": "number"},
+        "tiles": {"type": "array", "items": {"type": "integer"}, "maxItems": 4},
+    },
+    "required": ["relevant", "score", "tiles"],
+}
+
+
 def analyze_window(
     client: OpenAI,
     model: str,
@@ -45,88 +137,65 @@ def analyze_window(
     template: Template,
     window_text: str = "",
 ) -> ClipSuggestion | None:
-    """Analisa uma janela de frames (e texto opcional) e retorna sugestao de clipe."""
-    selected = window.frames[:: max(1, len(window.frames) // 3)][:3]
-    images = [
-        {
-            "type": "image_url",
-            "image_url": {
-                "url": f"data:image/jpeg;base64,{frame_to_base64(f)}",
-                "detail": "low",
-            },
-        }
-        for f in selected
-    ]
-
-    step = (window.end - window.start) / max(1, len(window.frames))
-    times = [window.start + window.frames.index(f) * step for f in selected]
-    frames_desc = ", ".join(f"imagem {i + 1} ≈ {t:.0f}s" for i, t in enumerate(times))
-
-    text_block = ""
-    if window_text:
-        text_block = f'\nO que é falado neste trecho: "{window_text[:600]}"\n'
-
+    """Analisa um trecho: os frames vão numa grade 2x2 e a IA diz se (e em quais quadros)
+    aparece o que o usuário pediu. Resposta curta = rápido; o motivo é escrito depois,
+    só para os clipes escolhidos (describe_moment)."""
+    frames = window.frames[:GRID_FRAMES]
+    n = len(frames)
+    step = (window.end - window.start) / max(1, n - 1) if n > 1 else 0.0
+    times = [window.start + i * step for i in range(n)]
+    text_block = f'\nO que é falado neste trecho: "{window_text[:500]}"' if window_text else ""
     prompt = (
-        f'O usuário quer cortar do vídeo: "{context}".\n'
-        f"Estas {len(selected)} imagens são do trecho entre {window.start:.0f}s e {window.end:.0f}s "
-        f"({frames_desc}).{text_block}\n"
-        "Primeiro descreva em poucas palavras o que as imagens mostram (seen). Depois decida: as imagens mostram "
-        "CLARAMENTE o que o usuário pediu? Seja rigoroso: na dúvida, relevant=false. Uma conversa comum, "
-        "uma tela parada ou algo só parecido NÃO conta.\n"
-        "score de 0 a 10 (10 = exatamente o pedido). reason com no máximo 15 palavras, em português."
+        f"Esta imagem é uma grade com {n} momentos seguidos de um vídeo, numerados de 1 a {n} "
+        f"({', '.join(f'{i + 1} ≈ {t:.0f}s' for i, t in enumerate(times))}).{text_block}\n"
+        f'O usuário quer cortar: "{context}".\n'
+        "Algum desses momentos mostra isso CLARAMENTE? Seja rigoroso: na dúvida, relevant=false. Uma conversa "
+        "comum, uma tela parada ou algo só parecido NÃO conta. tiles = números dos quadros onde aparece. "
+        "score de 0 a 10 (10 = exatamente o pedido)."
     )
-    schema = {
-        "type": "object",
-        "properties": {
-            "seen": {"type": "string", "maxLength": 160},
-            "relevant": {"type": "boolean"},
-            "score": {"type": "number"},
-            "reason": {"type": "string", "maxLength": 140},
-            "suggested_start": {"type": "number"},
-            "suggested_end": {"type": "number"},
-        },
-        "required": ["seen", "relevant", "score", "reason", "suggested_start", "suggested_end"],
-    }
-    messages = [{"role": "user", "content": [{"type": "text", "text": prompt}, *images]}]
-
     try:
-        try:
-            response = client.chat.completions.create(
-                model=model, messages=messages, max_tokens=700, temperature=0,
-                response_format={"type": "json_schema", "json_schema": {"name": "analise", "schema": schema}},
-            )
-        except BadRequestError:
-            response = client.chat.completions.create(
-                model=model, messages=messages, max_tokens=700, temperature=0,
-                response_format={"type": "json_object"},
-            )
-        text = response.choices[0].message.content or ""
-        data = _parse_json(text)
-
-        if not data.get("relevant"):
-            return None
-
-        start = _num(data.get("suggested_start"), window.start)
-        end = _num(data.get("suggested_end"), window.end)
-        # Modelos pequenos às vezes inventam tempos fora do trecho: corrige.
-        if not (window.start - 3 <= start < end <= window.end + 3):
-            start, end = window.start, window.end
-        start, end = max(0.0, start), min(duration_hint, end)
-        if end - start < template.min_clip_duration:
-            end = min(duration_hint, start + template.min_clip_duration)
-        if end - start > template.max_clip_duration:
-            end = start + template.max_clip_duration
-
-        return ClipSuggestion(
-            start=start,
-            end=end,
-            score=max(0.0, min(10.0, _num(data.get("score"), 5))),
-            reason=str(data.get("reason", "")),
-        )
+        data = _vision_json(client, model, prompt, [make_grid(frames)], GRID_SCHEMA, max_tokens=60)
     except (ValueError, json.JSONDecodeError) as exc:
-        # Resposta fora do formato: ignora só esta janela.
         logger.warning("Resposta inválida da IA em %.0fs–%.0fs: %s", window.start, window.end, exc)
         return None
+    if not data.get("relevant"):
+        return None
+    tiles = sorted({int(x) for x in data.get("tiles", []) if isinstance(x, (int, float)) and 1 <= int(x) <= n})
+    interval = step or 2.0
+    if tiles:
+        start = times[tiles[0] - 1] - interval * 0.5
+        end = times[tiles[-1] - 1] + interval * 1.5
+    else:
+        start, end = window.start, window.end + interval
+    start, end = max(0.0, start), min(duration_hint, end)
+    if end - start < template.min_clip_duration:  # dá contexto: um pouco antes e depois
+        pad = (template.min_clip_duration - (end - start)) / 2
+        start, end = max(0.0, start - pad), min(duration_hint, end + pad)
+        if end - start < template.min_clip_duration:
+            end = min(duration_hint, start + template.min_clip_duration)
+    if end - start > template.max_clip_duration:
+        end = start + template.max_clip_duration
+    return ClipSuggestion(start=start, end=end, score=max(0.0, min(10.0, _num(data.get("score"), 5))), reason="")
+
+
+def describe_moment(client: OpenAI, model: str, frames: list, context: str) -> str:
+    """Motivo curto (para a galeria) de por que o trecho combina com o pedido."""
+    if not frames:
+        return ""
+    try:
+        data = _vision_json(
+            client, model,
+            f'O usuário pediu: "{context}". Em no máximo 15 palavras, em português, diga o que esta grade '
+            "de momentos do vídeo mostra que combina com o pedido.",
+            [make_grid(frames)],
+            {"type": "object", "properties": {"reason": {"type": "string", "maxLength": 140}}, "required": ["reason"]},
+            max_tokens=80,
+        )
+        return str(data.get("reason", "")).strip()
+    except Exception as exc:
+        logger.warning("Não consegui descrever o trecho: %s", exc)
+        return ""
+
 
 
 def _parse_json(text: str) -> dict:
@@ -173,7 +242,7 @@ def merge_suggestions(
         if current.start <= last.end + gap_seconds:
             last.end = max(last.end, current.end)
             last.score = max(last.score, current.score)
-            last.reason = f"{last.reason}; {current.reason}"
+            last.reason = "; ".join(r for r in (last.reason, current.reason) if r)
         else:
             merged.append(current)
     return merged

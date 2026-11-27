@@ -30,21 +30,43 @@ def extract_frames(
 
     ffmpeg = find_ffmpeg()
     pattern = str(output_dir / "frame_%05d.jpg")
+    fps = f"fps=1/{interval_seconds}"
+    cpu_scale = f"scale='min({max_size},iw)':-2"
 
-    cmd = [
-        ffmpeg,
-        "-y",
-        "-i", str(video_path),
-        "-vf", f"fps=1/{interval_seconds},scale='min({max_size},iw)':-1",
-        "-q:v", "2",
-        pattern,
+    # Do mais rápido para o mais compatível. Vídeos do YouTube (AV1/VP9 1080p) são pesados
+    # de decodificar no processador; na placa de vídeo fica ~6x mais rápido.
+    attempts = [
+        ("placa NVIDIA", ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"],
+         f"{fps},scale_cuda={max_size}:-2,hwdownload,format=nv12"),
+        ("aceleração de vídeo", ["-hwaccel", "auto"], f"{fps},{cpu_scale}"),
+        ("processador", [], f"{fps},{cpu_scale}"),
     ]
-    logger.info("Extraindo frames a cada %.1fs...", interval_seconds)
-    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    global _BEST_DECODER
+    if _BEST_DECODER is not None:
+        attempts = attempts[_BEST_DECODER:]
 
-    frames = sorted(output_dir.glob("frame_*.jpg"))
+    logger.info("Extraindo frames a cada %.1fs...", interval_seconds)
+    for i, (label, pre, vf) in enumerate(attempts):
+        for old in output_dir.glob("frame_*.jpg"):
+            old.unlink()
+        cmd = [ffmpeg, "-y", "-v", "error", *pre, "-i", str(video_path), "-an", "-vf", vf, "-q:v", "2", pattern]
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        frames = sorted(output_dir.glob("frame_*.jpg"))
+        expected = max(1, int(duration / interval_seconds) - 2)
+        if r.returncode == 0 and len(frames) >= expected:
+            if _BEST_DECODER is None:
+                _BEST_DECODER = (3 - len(attempts)) + i
+                logger.info("Decodificando vídeo com: %s", label)
+            break
+        logger.info("Extração com %s não funcionou, tentando outra forma", label)
+    else:
+        raise RuntimeError(f"Não consegui extrair frames do vídeo: {r.stderr.strip()[-300:]}")
+
     logger.info("%d frames extraidos", len(frames))
     return frames
+
+
+_BEST_DECODER: int | None = None  # lembra qual forma de decodificar funcionou neste PC
 
 
 def frame_to_base64(path: Path, max_size: int = 640) -> str:
@@ -87,3 +109,20 @@ def build_windows(
         end = min((i + len(chunk) - 1) * interval_seconds, len(frames) * interval_seconds)
         windows.append(FrameWindow(start, end, chunk))
     return windows
+
+
+def dhash(path: Path, size: int = 8) -> int:
+    """Hash perceptual (diferença): imagens parecidas têm hashes com poucos bits diferentes."""
+    img = Image.open(path).convert("L").resize((size + 1, size))
+    px = list(img.getdata())
+    bits = 0
+    for row in range(size):
+        for col in range(size):
+            if px[row * (size + 1) + col] > px[row * (size + 1) + col + 1]:
+                bits |= 1 << (row * size + col)
+    return bits
+
+
+def same_scene(a: list[int], b: list[int], max_bits: int = 6) -> bool:
+    """Dois trechos são quase idênticos se cada frame correspondente difere em poucos bits."""
+    return len(a) == len(b) and all(bin(x ^ y).count("1") <= max_bits for x, y in zip(a, b))

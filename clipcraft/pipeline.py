@@ -10,11 +10,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from clipcraft.analyzer import ClipSuggestion, analyze_window, get_client, merge_suggestions, write_narration
+from clipcraft.analyzer import (GRID_FRAMES, ClipSuggestion, analyze_window, describe_moment, get_client,
+                                merge_suggestions, write_narration)
 from clipcraft.clip_generator import Music, SecondVideo, make_thumbnail, render_clip
 from clipcraft.downloader import download_video
 from clipcraft.finder import classify_mode, find_in_transcript
-from clipcraft.frame_extractor import FrameWindow, build_windows, extract_frames
+from clipcraft.frame_extractor import FrameWindow, build_windows, dhash, extract_frames, same_scene
 from clipcraft.template import Template
 from clipcraft.utils import ensure_dir, video_duration
 
@@ -169,7 +170,9 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
         report("frames", i / len(sources), f"Extraindo frames de {s.label}…")
         s.frames = extract_frames(s.video, cfg.output_dir / f"frames{i}", interval_seconds=cfg.interval)
         if mode in ("visual", "both"):
-            s.windows = build_windows(s.frames, cfg.interval, window_seconds=cfg.window, stride_seconds=cfg.stride)
+            # Uma pergunta por grade de 4 frames, sem sobreposição (ver analyzer.make_grid)
+            span = GRID_FRAMES * cfg.interval
+            s.windows = build_windows(s.frames, cfg.interval, window_seconds=span, stride_seconds=span)
     report("frames", 1, "Frames prontos" if need_frames else "Busca pela fala: frames não são necessários")
 
     # 4. Análise
@@ -187,10 +190,17 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
                 if m.score >= cfg.score_threshold:
                     found.append(m)
                     logger.info("Achei na fala de %s: %.0fs–%.0fs nota %.1f — %s", s.label, m.start, m.end, m.score, m.reason)
+        rejected: list[list[int]] = []  # "assinaturas" de trechos já descartados
+        skipped = 0
         for idx, win in enumerate(s.windows, 1):
             done += 1
             report("analyze", (done - 1) / total_windows,
                    f"IA olhando {s.label}: {idx}/{len(s.windows)} ({win.start:.0f}s–{win.end:.0f}s)")
+            # Cena praticamente igual a um trecho já descartado? Não pergunta de novo.
+            sig = [dhash(f) for f in win.frames[:GRID_FRAMES]]
+            if any(same_scene(sig, r) for r in rejected):
+                skipped += 1
+                continue
             text = s.transcription.text_in_range(win.start, win.end) if s.transcription else ""
             try:
                 sugg = analyze_window(client=client, model=cfg.model, window=win, context=cfg.context,
@@ -204,7 +214,11 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
             if sugg and sugg.score >= cfg.score_threshold:
                 found.append(sugg)
                 logger.info("Achei em %s: %.0fs–%.0fs nota %.1f — %s", s.label, sugg.start, sugg.end, sugg.score, sugg.reason)
-        if s.windows and len(errors) == len(s.windows):
+            elif sugg is None or sugg.score < 3:
+                rejected.append(sig)
+        if skipped:
+            logger.info("%d trecho(s) de %s pulados por serem iguais a outros já descartados", skipped, s.label)
+        if s.windows and len(errors) == len(s.windows) - skipped:
             raise RuntimeError(f"A IA não respondeu em nenhum trecho: {errors[0][:300]}")
         merged = merge_suggestions(found, gap_seconds=0.5 if mode != "visual" else 2.0)
         for m in merged:
@@ -220,6 +234,12 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
             raise RuntimeError("A IA achou o momento em só um dos vídeos. Tente descrever de um jeito mais geral.")
     else:
         pairs = [(m, None) for m in sorted(sources[0].moments[: cfg.top_k], key=lambda m: m.start)]
+    # Motivo por extenso só para os escolhidos (na varredura a IA responde só sim/não e nota)
+    for m, mb in pairs:
+        for mm, src in ((m, sources[0]), (mb, sources[-1])):
+            if mm is not None and not mm.reason.strip(" ;") and src.frames:
+                mm.reason = describe_moment(client, cfg.model, _frames_between(src, mm.start, mm.end, cfg.interval, 4),
+                                            cfg.context)
     report("analyze", 1, f"{len(pairs)} momento(s) escolhido(s)")
 
     # 5. Narração + render
