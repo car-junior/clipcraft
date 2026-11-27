@@ -12,8 +12,8 @@ export interface Bridge {
   openVideo(): Promise<string | null>
   openAudio(): Promise<string | null>
   openFolder(): Promise<string | null>
-  youtubeLogin(): Promise<boolean>
-  youtubeStatus(): Promise<{ loggedIn: boolean; file: boolean }>
+  youtubeLogin(): Promise<{ ok: boolean; browser?: string; reason?: string; message?: string }>
+  youtubeStatus(): Promise<{ loggedIn: boolean; browser: string | null }>
   youtubeLogout(): Promise<boolean>
   openPath(p: string): Promise<string>
   showItem(p: string): Promise<void>

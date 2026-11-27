@@ -27,12 +27,13 @@ export function YoutubeLoginButton({
       onClick={async () => {
         setBusy(true)
         try {
-          const ok = await bridge.youtubeLogin()
-          if (ok) {
+          toast('Abrindo o navegador… Faça login na janela e ela fecha sozinha.', 'info')
+          const r = await bridge.youtubeLogin()
+          if (r.ok) {
             toast('Pronto! O app agora baixa do YouTube com a sua sessão.', 'ok')
             onSuccess?.()
           } else {
-            toast('O login não foi concluído. Entre na conta e espere a janela fechar sozinha.', 'info')
+            toast(r.message ?? 'O login não foi concluído.', r.reason === 'closed' ? 'info' : 'error')
           }
         } finally {
           setBusy(false)
@@ -56,14 +57,14 @@ const BROWSERS = [
 /** Cartão da tela Configurar: estado da conexão com o YouTube. */
 export function YoutubeCard() {
   const { settings, reloadSettings, toast } = useStore()
-  const [status, setStatus] = useState<{ loggedIn: boolean; session: boolean } | null>(null)
+  const [status, setStatus] = useState<{ session: boolean; browser: string | null } | null>(null)
   const [testing, setTesting] = useState(false)
   const [test, setTest] = useState<{ ok: boolean; title?: string; error?: string } | null>(null)
   const [showAlt, setShowAlt] = useState(false)
 
   const refresh = useCallback(async () => {
     const [b, s] = await Promise.all([bridge.youtubeStatus(), api.youtube()])
-    setStatus({ loggedIn: b.loggedIn, session: s.session })
+    setStatus({ session: s.session || b.loggedIn, browser: b.browser })
   }, [])
   useEffect(() => {
     refresh()
@@ -83,8 +84,9 @@ export function YoutubeCard() {
           </div>
           <h2 className="mt-0.5 text-lg font-semibold">Conta do YouTube</h2>
           <p className="text-sm text-muted">
-            Às vezes o YouTube bloqueia downloads pedindo para “confirmar que você não é um robô”. Entrando com uma conta aqui, o app passa a baixar
-            normalmente. Sugestão: use uma conta secundária.
+            Às vezes o YouTube bloqueia downloads pedindo para “confirmar que você não é um robô”. Ao clicar em Entrar, abre uma janela do{' '}
+            {status?.browser ?? 'Chrome/Edge'} só do ClipCraft (separada do seu navegador normal). Faça login nela e ela fecha sozinha. Sugestão:
+            use uma conta secundária.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
@@ -105,6 +107,7 @@ export function YoutubeCard() {
               >
                 Testar
               </Button>
+              <YoutubeLoginButton variant="secondary" label="Atualizar" onSuccess={refresh} />
               <Button
                 variant="ghost"
                 icon={<LogOut className="size-4" />}

@@ -126,7 +126,7 @@ function JobCard({ job, focused }: { job: Job; focused: boolean }) {
         {job.status === 'error' && job.error_code === 'youtube_login' && (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/5 p-3">
             <YoutubeLoginButton size="sm" label="Entrar no YouTube e repetir" onSuccess={() => act(() => api.retryJob(job.id), 'Corte enviado de novo')} />
-            <span className="text-xs text-muted">Abre uma janela do próprio app. Faça login e ela fecha sozinha.</span>
+            <span className="text-xs text-muted">Abre o Chrome/Edge numa janela só do ClipCraft. Faça login e ela fecha sozinha.</span>
           </div>
         )}
 

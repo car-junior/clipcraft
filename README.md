@@ -123,7 +123,7 @@ tests/                     testes locais
 O YouTube às vezes bloqueia downloads automáticos e só libera com uma conta logada. Para resolver sem sair do app:
 
 1. Em **Configurar > Conta do YouTube**, clique em **Entrar no YouTube** (ou no botão que aparece no próprio corte que falhou).
-2. Faça login na janela que abrir. Ela fecha sozinha e o app guarda a sessão em `data/cookies/youtube.txt`.
+2. Abre uma janela do **Chrome ou Edge** com um perfil só do ClipCraft (separado do seu navegador normal; o Google não aceita login dentro de janelas de apps). Faça login nela: ela fecha sozinha e o app guarda a sessão em `data/cookies/youtube.txt`.
 3. O corte é repetido automaticamente. Lives do YouTube também passam a usar essa sessão.
 
 Alternativa: na mesma tela, escolher um navegador (Firefox, Chrome, Edge…) para o app ler o login dele. Use de preferência uma conta secundária. O app também ativa sozinho um "motor JavaScript" (Deno, Node ou o próprio Electron), que o YouTube passou a exigir.
