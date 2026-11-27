@@ -34,6 +34,11 @@ class JobOptions:
     window: float = 10.0
     stride: float = 5.0
     use_audio: bool = True
+    second_source: str = ""  # comparação: vídeo de baixo
+    music_path: str = ""
+    music_volume: float = 0.15
+    narration_mode: str = "ai"  # ai | fixed
+    narration_text: str = ""
 
 
 @dataclass
@@ -107,6 +112,9 @@ class JobManager:
             id=_new_id(), source=source, context=context, template=template, options=opts,
             title=source if is_url(source) else Path(source).name, origin=origin,
         )
+        if opts.get("second_source"):
+            sec = opts["second_source"]
+            job.title += " × " + (sec if is_url(sec) else Path(sec).name)
         with self._lock:
             self.jobs[job.id] = job
             self._cancel[job.id] = threading.Event()
@@ -227,6 +235,11 @@ class JobManager:
                 stride=float(o["stride"]),
                 top_k=int(o["top_k"]),
                 score_threshold=float(o["score_threshold"]),
+                second_source=o.get("second_source") or None,
+                music_path=o.get("music_path") or None,
+                music_volume=float(o.get("music_volume", 0.15)),
+                narration_mode=o.get("narration_mode", "ai"),
+                narration_text=o.get("narration_text", ""),
                 keep_video=settings.keep_source_video,
                 cancel_event=self._cancel.setdefault(job.id, threading.Event()),
             )

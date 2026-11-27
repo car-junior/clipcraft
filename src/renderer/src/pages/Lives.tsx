@@ -23,9 +23,11 @@ export function LivesPage() {
   const [minutes, setMinutes] = useState(5)
   const [busy, setBusy] = useState(false)
 
+  // Comparação precisa de dois vídeos, então não serve para live
+  const usable = templates.filter((t) => t.layout !== 'comparison')
   useEffect(() => {
-    if (!template && templates.length) setTemplate(templates[0].name)
-  }, [templates, template])
+    if (!template && usable.length) setTemplate(usable[0].name)
+  }, [usable, template])
 
   const start = async () => {
     setBusy(true)
@@ -58,7 +60,7 @@ export function LivesPage() {
           </Field>
           <Field label="Template">
             <Select value={template} onChange={(e) => setTemplate(e.target.value)}>
-              {templates.map((t) => (
+              {usable.map((t) => (
                 <option key={t.name}>{t.name}</option>
               ))}
             </Select>

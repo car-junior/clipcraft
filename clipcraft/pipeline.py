@@ -1,4 +1,4 @@
-"""Pipeline unificado: download -> transcricao -> frames -> analise -> renderizacao."""
+"""Pipeline: vídeo(s) -> transcrição -> frames -> IA -> (narração) -> Short renderizado."""
 
 from __future__ import annotations
 
@@ -10,19 +10,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from clipcraft.analyzer import ClipSuggestion, analyze_window, get_client, merge_suggestions
-from clipcraft.clip_generator import make_thumbnail, render_clip
+from clipcraft.analyzer import ClipSuggestion, analyze_window, get_client, merge_suggestions, write_narration
+from clipcraft.clip_generator import Music, SecondVideo, make_thumbnail, render_clip
 from clipcraft.downloader import download_video
-from clipcraft.frame_extractor import build_windows, extract_frames
+from clipcraft.frame_extractor import FrameWindow, build_windows, extract_frames
 from clipcraft.template import Template
 from clipcraft.utils import ensure_dir, video_duration
 
 logger = logging.getLogger("clipcraft")
 
-# progress(stage, fraction 0..1 dentro da etapa, mensagem)
+# progress(stage, fração 0..1 dentro da etapa, mensagem)
 ProgressFn = Callable[[str, float, str], None]
 
 STAGES = ["download", "transcribe", "frames", "analyze", "render"]
+NARRATION_DELAY = 0.3
 
 
 class PipelineCancelled(Exception):
@@ -35,7 +36,8 @@ class PipelineConfig:
     context: str
     template: Template
     output_dir: Path
-    model: str = "gpt-4o-mini"
+    second_source: str | None = None  # estilo comparação: vídeo de baixo
+    model: str = "qwen3-vl:8b-instruct"
     api_key: str | None = None
     base_url: str | None = None
     whisper_model: str = "base"
@@ -46,6 +48,10 @@ class PipelineConfig:
     stride: float = 5.0
     top_k: int = 5
     score_threshold: float = 6.0
+    music_path: str | None = None
+    music_volume: float = 0.15
+    narration_mode: str = "ai"  # ai | fixed
+    narration_text: str = ""
     keep_frames: bool = False
     keep_video: bool = True
     cancel_event: threading.Event = field(default_factory=threading.Event)
@@ -59,6 +65,8 @@ class ClipInfo:
     end: float
     score: float
     reason: str
+    second_start: float | None = None
+    narration: str | None = None
 
     def to_dict(self) -> dict:
         return self.__dict__.copy()
@@ -70,140 +78,239 @@ class PipelineResult:
     clips: list[ClipInfo]
 
 
+@dataclass
+class _Source:
+    label: str
+    video: Path
+    duration: float
+    frames: list[Path] = field(default_factory=list)
+    windows: list[FrameWindow] = field(default_factory=list)
+    transcription: object | None = None
+    moments: list[ClipSuggestion] = field(default_factory=list)
+
+
 def is_url(source: str) -> bool:
     return source.startswith("http://") or source.startswith("https://")
 
 
 def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> PipelineResult:
-    """Executa o pipeline completo. Os arquivos ficam em config.output_dir."""
+    cfg, t = config, config.template
 
     def report(stage: str, frac: float, msg: str) -> None:
-        if config.cancel_event.is_set():
+        if cfg.cancel_event.is_set():
             raise PipelineCancelled()
         if progress:
             progress(stage, max(0.0, min(1.0, frac)), msg)
 
-    ensure_dir(config.output_dir)
+    ensure_dir(cfg.output_dir)
+    comparison = t.layout == "comparison"
+    if comparison and not cfg.second_source:
+        raise ValueError("O estilo comparação precisa de dois vídeos.")
 
-    # 1. Obter video
-    if is_url(config.source):
-        report("download", 0, "Baixando o vídeo...")
+    # 1. Vídeos
+    def get_video(src: str, label: str, sub: str, base: float, span: float) -> _Source:
+        if is_url(src):
+            report("download", base, f"Baixando {label}…")
 
-        def hook(d: dict) -> None:
-            if d.get("status") == "downloading":
-                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-                done = d.get("downloaded_bytes") or 0
-                frac = done / total if total else 0
-                report("download", frac, f"Baixando... {frac * 100:.0f}%")
+            def hook(d: dict) -> None:
+                if d.get("status") == "downloading":
+                    total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                    frac = (d.get("downloaded_bytes") or 0) / total if total else 0
+                    report("download", base + span * frac, f"Baixando {label}… {frac * 100:.0f}%")
 
-        video_path = download_video(config.source, config.output_dir / "source", progress_hook=hook)
-    else:
-        video_path = Path(config.source)
-        if not video_path.exists():
-            raise FileNotFoundError(f"Arquivo não encontrado: {video_path}")
-    report("download", 1, f"Vídeo pronto: {video_path.name}")
+            path = download_video(src, cfg.output_dir / sub, progress_hook=hook)
+        else:
+            path = Path(src)
+            if not path.exists():
+                raise FileNotFoundError(f"Arquivo não encontrado: {path}")
+        return _Source(label=label, video=path, duration=video_duration(path))
 
-    duration = video_duration(video_path)
+    sources = [get_video(cfg.source, "o vídeo de cima" if comparison else "o vídeo", "source", 0, 0.5 if comparison else 1)]
+    if comparison:
+        sources.append(get_video(cfg.second_source, "o vídeo de baixo", "source2", 0.5, 0.5))
+    report("download", 1, "Vídeo(s) pronto(s)")
 
-    # 2. Transcricao
-    transcription = None
-    if config.template.captions.enabled or config.use_audio:
-        report("transcribe", 0, "Transcrevendo o áudio com Whisper (pode demorar)...")
+    # 2. Transcrição (para a IA entender e/ou para a legenda da fala original)
+    narration_on = t.narration.enabled
+    audio_idx = 1 if comparison and t.audio_source == "bottom" else 0
+    for i, s in enumerate(sources):
+        want = (cfg.use_audio and i == 0) or (t.captions.enabled and not narration_on and i == audio_idx)
+        if not want:
+            continue
+        report("transcribe", i / len(sources), f"Ouvindo {s.label} (Whisper)…")
         from clipcraft.transcriber import transcribe  # import tardio: carrega torch
 
         try:
-            transcription = transcribe(
-                video_path,
-                model_size=config.whisper_model,
-                language=config.whisper_language or None,
-            )
-            report("transcribe", 1, f"Transcrição pronta ({len(transcription.segments)} trechos)")
-        except Exception as exc:  # sem audio, por exemplo
-            if config.template.captions.enabled:
-                raise
-            logger.warning("Transcrição falhou, seguindo só com imagens: %s", exc)
-            report("transcribe", 1, "Sem áudio utilizável, seguindo só com imagens")
-    else:
-        report("transcribe", 1, "Transcrição desativada")
+            s.transcription = transcribe(s.video, model_size=cfg.whisper_model, language=cfg.whisper_language or None)
+        except Exception as exc:
+            logger.warning("Transcrição de %s falhou, seguindo só com imagens: %s", s.label, exc)
+    report("transcribe", 1, "Áudio analisado")
 
     # 3. Frames
-    report("frames", 0, "Extraindo frames...")
-    frames_dir = config.output_dir / "frames"
-    frames = extract_frames(video_path, frames_dir, interval_seconds=config.interval)
-    windows = build_windows(frames, config.interval, window_seconds=config.window, stride_seconds=config.stride)
-    report("frames", 1, f"{len(frames)} frames em {len(windows)} janelas")
+    for i, s in enumerate(sources):
+        report("frames", i / len(sources), f"Extraindo frames de {s.label}…")
+        s.frames = extract_frames(s.video, cfg.output_dir / f"frames{i}", interval_seconds=cfg.interval)
+        s.windows = build_windows(s.frames, cfg.interval, window_seconds=cfg.window, stride_seconds=cfg.stride)
+    report("frames", 1, "Frames prontos")
 
-    # 4. Analise
-    client = get_client(config.api_key, config.base_url)
-    suggestions: list[ClipSuggestion] = []
-    errors: list[str] = []
-    for idx, win in enumerate(windows, 1):
-        report("analyze", (idx - 1) / max(1, len(windows)),
-               f"Analisando {idx}/{len(windows)} ({win.start:.0f}s–{win.end:.0f}s)")
-        window_text = transcription.text_in_range(win.start, win.end) if transcription else ""
-        try:
-            sugg = analyze_window(
-                client=client,
-                model=config.model,
-                window=win,
-                context=config.context,
-                duration_hint=duration,
-                template=config.template,
-                window_text=window_text,
-            )
-        except Exception as exc:  # erro de conexão/modelo: tenta as próximas, desiste se todas falharem
-            errors.append(str(exc))
-            logger.warning("Falha ao analisar %.0fs–%.0fs: %s", win.start, win.end, exc)
-            if len(errors) >= 3 and len(errors) == idx:
-                raise RuntimeError(f"A IA não está respondendo: {errors[0][:300]}")
-            continue
-        if sugg and sugg.score >= config.score_threshold:
-            suggestions.append(sugg)
-            logger.info("Encontrado: %.0fs–%.0fs nota %.1f — %s", sugg.start, sugg.end, sugg.score, sugg.reason)
+    # 4. Análise
+    client = get_client(cfg.api_key, cfg.base_url)
+    total_windows = sum(len(s.windows) for s in sources) or 1
+    done = 0
+    for s in sources:
+        found: list[ClipSuggestion] = []
+        errors: list[str] = []
+        for idx, win in enumerate(s.windows, 1):
+            done += 1
+            report("analyze", (done - 1) / total_windows,
+                   f"IA olhando {s.label}: {idx}/{len(s.windows)} ({win.start:.0f}s–{win.end:.0f}s)")
+            text = s.transcription.text_in_range(win.start, win.end) if s.transcription else ""
+            try:
+                sugg = analyze_window(client=client, model=cfg.model, window=win, context=cfg.context,
+                                      duration_hint=s.duration, template=t, window_text=text)
+            except Exception as exc:
+                errors.append(str(exc))
+                logger.warning("Falha ao analisar %.0fs–%.0fs: %s", win.start, win.end, exc)
+                if len(errors) >= 3 and len(errors) == idx:
+                    raise RuntimeError(f"A IA não está respondendo: {errors[0][:300]}")
+                continue
+            if sugg and sugg.score >= cfg.score_threshold:
+                found.append(sugg)
+                logger.info("Achei em %s: %.0fs–%.0fs nota %.1f — %s", s.label, sugg.start, sugg.end, sugg.score, sugg.reason)
+        if s.windows and len(errors) == len(s.windows):
+            raise RuntimeError(f"A IA não respondeu em nenhum trecho: {errors[0][:300]}")
+        merged = merge_suggestions(found)
+        for m in merged:
+            m.end = min(m.end, m.start + t.max_clip_duration)
+        s.moments = sorted(merged, key=lambda m: m.score, reverse=True)
 
-    if windows and len(errors) == len(windows):
-        raise RuntimeError(f"A IA não respondeu em nenhum trecho: {errors[0][:300]}")
+    # Seleção
+    pairs: list[tuple[ClipSuggestion, ClipSuggestion | None]]
+    if comparison:
+        a, b = sources[0].moments[: cfg.top_k], sources[1].moments[: cfg.top_k]
+        pairs = list(zip(a, b))
+        if not pairs and (a or b):
+            raise RuntimeError("A IA achou o momento em só um dos vídeos. Tente descrever de um jeito mais geral.")
+    else:
+        pairs = [(m, None) for m in sorted(sources[0].moments[: cfg.top_k], key=lambda m: m.start)]
+    report("analyze", 1, f"{len(pairs)} momento(s) escolhido(s)")
 
-    merged = merge_suggestions(suggestions)
-    for s in merged:  # mesclar pode passar do limite do template
-        if s.end - s.start > config.template.max_clip_duration:
-            s.end = s.start + config.template.max_clip_duration
-    merged.sort(key=lambda s: s.score, reverse=True)
-    selected = merged[: config.top_k]
-    report("analyze", 1, f"{len(selected)} momento(s) escolhido(s)")
-
-    # 5. Render
-    clips_dir = ensure_dir(config.output_dir / "clips")
+    # 5. Narração + render
+    clips_dir = ensure_dir(cfg.output_dir / "clips")
+    music = Music(Path(cfg.music_path), cfg.music_volume) if cfg.music_path else None
+    if music and not music.path.exists():
+        raise FileNotFoundError(f"Música não encontrada: {music.path}")
     clips: list[ClipInfo] = []
-    for idx, sugg in enumerate(sorted(selected, key=lambda s: s.start), 1):
-        report("render", (idx - 1) / max(1, len(selected)), f"Renderizando clipe {idx}/{len(selected)}")
-        out = clips_dir / f"clip_{idx:02d}_{sugg.start:.0f}-{sugg.end:.0f}.mp4"
+    main = sources[0]
+    for idx, (m, mb) in enumerate(pairs, 1):
+        base_frac = (idx - 1) / max(1, len(pairs))
+        start = m.start
+        dur = m.end - m.start
+        if mb is not None:
+            dur = min(dur, mb.end - mb.start)
+        dur = max(dur, min(t.min_clip_duration, main.duration - start))
+        end = start + dur
+
+        transcription = None
+        if t.captions.enabled and not narration_on:
+            transcription = sources[audio_idx].transcription
+            if comparison and audio_idx == 1 and transcription is not None:
+                # a legenda do vídeo de baixo precisa do tempo dele, deslocado para o de cima
+                from clipcraft.transcriber import shift
+
+                transcription = shift(transcription, start - mb.start)
+
+        narr_wav = None
+        narr_text = None
+        if narration_on:
+            report("render", base_frac, f"Escrevendo a narração do clipe {idx}…")
+            narr_text, narr_wav, end, transcription = _make_narration(
+                cfg, t, client, sources, m, mb, start, end, idx, clips_dir, report, base_frac)
+
+        report("render", base_frac, f"Renderizando o Short {idx}/{len(pairs)}…")
+        out = clips_dir / f"short_{idx:02d}_{start:.0f}-{end:.0f}.mp4"
         render_clip(
-            video_path=video_path,
-            output_path=out,
-            start=sugg.start,
-            end=sugg.end,
-            template=config.template,
+            video_path=main.video, output_path=out, start=start, end=end, template=t,
             transcription=transcription,
+            second=SecondVideo(sources[1].video, mb.start) if mb is not None else None,
+            narration_wav=narr_wav, narration_delay=NARRATION_DELAY, music=music,
         )
-        thumb = make_thumbnail(out, out.with_suffix(".jpg"), at=min(1.0, (sugg.end - sugg.start) / 2))
+        if narr_wav:
+            narr_wav.unlink(missing_ok=True)
+        thumb = make_thumbnail(out, out.with_suffix(".jpg"), at=min(1.5, (end - start) / 2))
+        reason = m.reason if mb is None else f"Em cima: {m.reason} · Embaixo: {mb.reason}"
         clips.append(ClipInfo(
-            file=out.name,
-            thumbnail=thumb.name if thumb else None,
-            start=round(sugg.start, 2),
-            end=round(sugg.end, 2),
-            score=round(sugg.score, 1),
-            reason=sugg.reason,
+            file=out.name, thumbnail=thumb.name if thumb else None,
+            start=round(start, 2), end=round(end, 2),
+            score=round((m.score + mb.score) / 2 if mb else m.score, 1), reason=reason,
+            second_start=round(mb.start, 2) if mb else None, narration=narr_text,
         ))
-    report("render", 1, f"{len(clips)} clipe(s) prontos")
+    report("render", 1, f"{len(clips)} Short(s) pronto(s)")
 
     (clips_dir / "clips.json").write_text(
-        json.dumps([c.to_dict() for c in clips], ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+        json.dumps([c.to_dict() for c in clips], ensure_ascii=False, indent=2), encoding="utf-8")
 
-    if not config.keep_frames:
-        shutil.rmtree(frames_dir, ignore_errors=True)
-    if is_url(config.source) and not config.keep_video:
-        video_path.unlink(missing_ok=True)
+    if not cfg.keep_frames:
+        for i in range(len(sources)):
+            shutil.rmtree(cfg.output_dir / f"frames{i}", ignore_errors=True)
+    if not cfg.keep_video:
+        for src, s in zip([cfg.source, cfg.second_source], sources):
+            if src and is_url(src):
+                s.video.unlink(missing_ok=True)
 
-    return PipelineResult(video_path=video_path, clips=clips)
+    return PipelineResult(video_path=main.video, clips=clips)
+
+
+def _frames_between(s: _Source, start: float, end: float, interval: float, n: int = 3) -> list[Path]:
+    inside = [f for i, f in enumerate(s.frames) if start <= i * interval <= end]
+    if not inside:
+        return s.frames[:n]
+    step = max(1, len(inside) // n)
+    return inside[::step][:n]
+
+
+def _make_narration(cfg, t, client, sources, m, mb, start, end, idx, clips_dir, report, base_frac):
+    """Escreve (ou usa o texto fixo), gera a voz, ajusta o tamanho do clipe e alinha a legenda."""
+    from clipcraft import narrator
+    from clipcraft.transcriber import align_script, transcribe
+
+    n = t.narration
+    lang = narrator.voice_language(n.voice)
+    seconds = end - start
+    if cfg.narration_mode == "fixed" and cfg.narration_text.strip():
+        text = cfg.narration_text.strip()
+    else:
+        frames = _frames_between(sources[0], start, end, cfg.interval, 3 if mb is None else 2)
+        extra = ""
+        if mb is not None:
+            frames += _frames_between(sources[1], mb.start, mb.end, cfg.interval, 2)
+            extra = (f"É uma COMPARAÇÃO: as primeiras imagens são de \"{t.labels.top_text}\" (em cima) e as "
+                     f"últimas de \"{t.labels.bottom_text}\" (embaixo). Compare os dois.")
+        text = write_narration(client, cfg.model, frames, cfg.context, seconds, n.tone, lang, extra)
+    if not text:
+        return None, None, end, None
+    logger.info("Narração %d: %s", idx, text)
+
+    if not narrator.is_voice_downloaded(n.voice):
+        narrator.download_voice(n.voice, lambda f, msg: report("render", base_frac, msg))
+    report("render", base_frac, f"Gravando a voz do clipe {idx}…")
+    wav = clips_dir / f"_narr_{idx:02d}.wav"
+    speed = n.speed
+    length = narrator.synthesize(text, n.voice, wav, speed)
+
+    # Cabe no clipe? Primeiro tenta esticar o clipe; se não der, acelera a voz.
+    need = length + NARRATION_DELAY + 0.5
+    if need > end - start:
+        limit = min(sources[0].duration, start + t.max_clip_duration)
+        if mb is not None:
+            limit = min(limit, start + (sources[1].duration - mb.start))
+        end = max(end, min(limit, start + need))
+        if need > end - start:
+            speed = min(1.4, speed * need / (end - start))
+            length = narrator.synthesize(text, n.voice, wav, speed)
+
+    caption = None
+    if t.captions.enabled:
+        heard = transcribe(wav, model_size=cfg.whisper_model, language=lang)
+        caption = align_script(text, heard, offset=start + NARRATION_DELAY)
+    return text, wav, end, caption

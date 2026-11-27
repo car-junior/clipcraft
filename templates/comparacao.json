@@ -1,0 +1,80 @@
+{
+  "name": "comparacao",
+  "description": "Dois vídeos empilhados para comparar (ex.: GTA 5 × GTA 6).",
+  "layout": "comparison",
+  "fit": "fill",
+  "split": 0.5,
+  "camera_region": {
+    "x": 0.0,
+    "y": 0.0,
+    "w": 0.3,
+    "h": 0.3
+  },
+  "game_region": {
+    "x": 0.0,
+    "y": 0.0,
+    "w": 1.0,
+    "h": 1.0
+  },
+  "divider": true,
+  "divider_color": "#FFFFFF",
+  "labels": {
+    "enabled": true,
+    "top_text": "GTA 5",
+    "bottom_text": "GTA 6",
+    "font_size": 56,
+    "color": "#FFFFFF",
+    "bg_color": "#8B5CF6"
+  },
+  "audio_source": "top",
+  "channel": {
+    "enabled": true,
+    "text": "@seu_canal",
+    "position": "top",
+    "font_size": 44,
+    "color": "#FFFFFF",
+    "bg_color": "#000000",
+    "bg_opacity": 0.55
+  },
+  "captions": {
+    "enabled": false,
+    "mode": "word",
+    "font_name": "Arial Black",
+    "font_file": null,
+    "font_size": 76,
+    "font_color": "#FFFFFF",
+    "outline_color": "#000000",
+    "outline_width": 5,
+    "highlight_color": "#FACC15",
+    "position": "bottom",
+    "max_chars_per_line": 18,
+    "max_lines": 2,
+    "uppercase": true,
+    "active_scale": 1.15
+  },
+  "narration": {
+    "enabled": false,
+    "voice": "pt_BR-faber-medium",
+    "speed": 1.05,
+    "tone": "empolgado",
+    "volume": 1.0,
+    "original_volume": 0.25
+  },
+  "sample_video": null,
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "video_codec": "libx264",
+    "video_bitrate": null,
+    "audio_codec": "aac",
+    "preset": "fast",
+    "crf": 21
+  },
+  "overlays": [],
+  "extra_filters": [],
+  "min_clip_duration": 8.0,
+  "max_clip_duration": 45.0,
+  "whisper_model": "base",
+  "whisper_language": null
+}

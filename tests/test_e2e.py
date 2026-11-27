@@ -47,6 +47,8 @@ def start_mock_ai(port: int) -> None:
             s, e = float(m.group(1)), float(m.group(2))
             answer = json.dumps({"relevant": s < 12, "score": 8.5, "reason": f"trecho {s:.0f}s",
                                  "suggested_start": s, "suggested_end": e})
+        elif "narrador" in text:
+            answer = "Olha só que momento incrível, ninguém esperava por isso!"
         else:
             answer = "ok"
         return {"id": "x", "object": "chat.completion", "created": 0, "model": body["model"],
@@ -55,8 +57,8 @@ def start_mock_ai(port: int) -> None:
     threading.Thread(target=uvicorn.run, args=(app,), kwargs={"port": port, "log_level": "warning"}, daemon=True).start()
 
 
-def make_video(path: Path) -> None:
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=20",
+def make_video(path: Path, src: str = "testsrc2=size=1280x720:rate=30:duration=20") -> None:
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", src,
                     "-f", "lavfi", "-i", "sine=frequency=440:duration=20", "-shortest",
                     "-c:v", "libx264", "-c:a", "aac", str(path)], check=True)
 
@@ -81,6 +83,10 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="clipcraft-e2e-"))
     video = tmp / "video.mp4"
     make_video(video)
+    video2 = tmp / "video2.mp4"
+    make_video(video2, "mandelbrot=size=1280x720:rate=30,trim=duration=20")
+    music = tmp / "musica.mp3"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=3", str(music)], check=True)
     test_captions(tmp, video)
 
     ai_port, port, token = free_port(), free_port(), "teste"
@@ -120,20 +126,42 @@ def main() -> int:
         assert call("POST", "/api/settings/test")["ok"]
         print("ok  teste de conexão com a IA")
 
-        tpl = call("GET", "/api/templates")[0]
-        job = call("POST", "/api/jobs", {"source": str(video), "context": "carros batendo", "template": tpl["name"],
-                                         "options": {"top_k": 2, "interval": 2, "window": 6, "stride": 6, "use_audio": False}})
-        for _ in range(180):
-            job = call("GET", f"/api/jobs/{job['id']}")
-            if job["status"] in ("done", "error", "cancelled"):
-                break
-            time.sleep(1)
-        assert job["status"] == "done", job["message"]
-        assert job["clips"], "nenhum clipe gerado"
-        clip = Path(job["output_dir"]) / "clips" / job["clips"][0]["file"]
-        assert clip.exists()
-        urllib.request.urlopen(f"{base}/media/{job['id']}/{clip.name}?token={token}").read(100)
-        print(f"ok  job completo: {len(job['clips'])} clipe(s)")
+        templates = {t["name"]: t for t in call("GET", "/api/templates")}
+        assert {"gameplay_tela_cheia", "live_gameplay", "comparacao"} <= set(templates), templates.keys()
+        print("ok  3 templates de exemplo")
+
+        # Sem o segundo vídeo, a comparação deve ser recusada
+        try:
+            call("POST", "/api/jobs", {"source": str(video), "context": "x carros", "template": "comparacao", "options": {}})
+            raise AssertionError("aceitou comparação sem 2º vídeo")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+
+        base_opts = {"top_k": 1, "interval": 2, "window": 6, "stride": 6, "use_audio": False,
+                     "music_path": str(music), "music_volume": 0.2}
+        cases = [
+            ("gameplay_tela_cheia", {}),  # narração com voz + legenda + música
+            ("live_gameplay", {}),
+            ("comparacao", {"second_source": str(video2)}),
+        ]
+        for name, extra in cases:
+            job = call("POST", "/api/jobs", {"source": str(video), "context": "carros batendo", "template": name,
+                                             "options": {**base_opts, **extra}})
+            for _ in range(400):
+                job = call("GET", f"/api/jobs/{job['id']}")
+                if job["status"] in ("done", "error", "cancelled"):
+                    break
+                time.sleep(1)
+            assert job["status"] == "done", f"{name}: {job['message']}"
+            assert job["clips"], f"{name}: nenhum clipe gerado"
+            c = job["clips"][0]
+            clip = Path(job["output_dir"]) / "clips" / c["file"]
+            probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
+                                    "-of", "csv=p=0", str(clip)], capture_output=True, text=True).stdout
+            assert "1080,1920" in probe and "audio" in probe, probe
+            urllib.request.urlopen(f"{base}/media/{job['id']}/{clip.name}?token={token}").read(100)
+            extra_info = f" · narração: {c['narration']!r}" if c.get("narration") else ""
+            print(f"ok  {name}: Short 1080x1920 com áudio{extra_info}")
     finally:
         server.terminate()
 

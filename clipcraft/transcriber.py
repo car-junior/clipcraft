@@ -114,3 +114,42 @@ def transcribe(
 
     logger.info("Transcricao concluida: %d segmentos", len(segments))
     return Transcription(segments=segments, language=result.get("language", "unknown"))
+
+
+def align_script(script: str, heard: Transcription, offset: float = 0.0) -> Transcription:
+    """Legenda com o TEXTO EXATO da narração, usando só os tempos do Whisper.
+
+    Se o número de palavras bate, usa o tempo de cada uma; senão distribui as
+    palavras do texto pelos trechos falados, proporcional ao tamanho de cada uma.
+    """
+    words = script.split()
+    heard_words = [w for s in heard.segments for w in s.words]
+    out: list[Word] = []
+    if words and len(heard_words) == len(words):
+        out = [Word(t, h.start + offset, h.end + offset) for t, h in zip(words, heard_words)]
+    elif words:
+        spans = [(s.start, s.end) for s in heard.segments if s.end > s.start] or [(0.0, len(script) / 14)]
+        total_speech = sum(e - s for s, e in spans)
+        total_chars = sum(len(w) + 1 for w in words)
+        si, (s0, e0) = 0, spans[0]
+        cursor = s0
+        for w in words:
+            dur = total_speech * (len(w) + 1) / total_chars
+            if cursor + dur > e0 + 0.05 and si + 1 < len(spans):
+                si += 1
+                s0, e0 = spans[si]
+                cursor = s0
+            out.append(Word(w, cursor + offset, cursor + dur + offset))
+            cursor += dur
+    seg = TranscriptionSegment(0, out[0].start if out else offset, out[-1].end if out else offset, script, out)
+    return Transcription([seg], heard.language)
+
+
+def shift(t: Transcription, offset: float) -> Transcription:
+    """Copia da transcrição com todos os tempos somados a offset."""
+    segs = [
+        TranscriptionSegment(s.id, s.start + offset, s.end + offset, s.text,
+                             [Word(w.text, w.start + offset, w.end + offset) for w in s.words])
+        for s in t.segments
+    ]
+    return Transcription(segs, t.language)

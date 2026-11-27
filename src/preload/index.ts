@@ -9,6 +9,7 @@ const api = {
     return () => ipcRenderer.removeListener('backend:state', fn)
   },
   openVideo: (): Promise<string | null> => ipcRenderer.invoke('dialog:openVideo'),
+  openAudio: (): Promise<string | null> => ipcRenderer.invoke('dialog:openAudio'),
   openFolder: (): Promise<string | null> => ipcRenderer.invoke('dialog:openFolder'),
   openPath: (p: string) => ipcRenderer.invoke('shell:openPath', p),
   showItem: (p: string) => ipcRenderer.invoke('shell:showItem', p),

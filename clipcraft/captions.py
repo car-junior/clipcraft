@@ -96,7 +96,7 @@ def generate_ass(
         return output_path
 
     align, margin_v = _alignment(height, captions.position)
-    font = captions.font_file or "Arial"
+    font = captions.font_file or captions.font_name or "Arial"
     font = font.replace("\\", "/")
 
     header = f"""[Script Info]

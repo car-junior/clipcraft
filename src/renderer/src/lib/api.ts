@@ -10,6 +10,7 @@ export interface Bridge {
   restartBackend(): Promise<BackendState>
   onBackend(cb: (s: BackendState) => void): () => void
   openVideo(): Promise<string | null>
+  openAudio(): Promise<string | null>
   openFolder(): Promise<string | null>
   openPath(p: string): Promise<string>
   showItem(p: string): Promise<void>
@@ -31,6 +32,8 @@ export interface Clip {
   end: number
   score: number
   reason: string
+  second_start?: number | null
+  narration?: string | null
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
@@ -63,6 +66,11 @@ export interface JobOptions {
   window: number
   stride: number
   use_audio: boolean
+  second_source?: string
+  music_path?: string
+  music_volume?: number
+  narration_mode?: 'ai' | 'fixed'
+  narration_text?: string
 }
 
 export interface LiveSession {
@@ -79,51 +87,78 @@ export interface LiveSession {
   job_ids: string[]
 }
 
-export interface Overlay {
-  type: 'text' | 'image'
-  text: string | null
-  image_path: string | null
-  x: string
-  y: string
-  start: number
-  end: number | null
+export type Layout = 'fullscreen' | 'stream_gameplay' | 'comparison'
+
+export interface Region {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface CaptionStyle {
+  enabled: boolean
+  mode: 'line' | 'word'
+  font_name: string
+  font_file: string | null
+  font_size: number
+  font_color: string
+  outline_color: string
+  outline_width: number
+  highlight_color: string
+  position: 'bottom' | 'top' | 'center'
+  max_chars_per_line: number
+  max_lines: number
+  uppercase: boolean
+  active_scale: number
 }
 
 export interface Template {
   name: string
   description: string
-  output: {
-    width: number
-    height: number
-    fps: number
-    video_codec: string
-    video_bitrate: string | null
-    audio_codec: string
-    preset: string
-    crf: number
-  }
-  captions: {
+  layout: Layout
+  fit: 'fill' | 'blur'
+  split: number
+  camera_region: Region
+  game_region: Region
+  divider: boolean
+  divider_color: string
+  labels: { enabled: boolean; top_text: string; bottom_text: string; font_size: number; color: string; bg_color: string }
+  audio_source: 'top' | 'bottom'
+  channel: {
     enabled: boolean
-    mode: 'line' | 'word'
-    font_file: string | null
+    text: string
+    position: 'top' | 'bottom'
     font_size: number
-    font_color: string
-    outline_color: string
-    outline_width: number
-    highlight_color: string
-    position: 'bottom' | 'top' | 'center'
-    max_chars_per_line: number
-    max_lines: number
-    uppercase: boolean
-    active_scale: number
+    color: string
+    bg_color: string
+    bg_opacity: number
   }
-  overlays: Overlay[]
+  captions: CaptionStyle
+  narration: {
+    enabled: boolean
+    voice: string
+    speed: number
+    tone: 'empolgado' | 'informativo' | 'engraçado' | 'dramático'
+    volume: number
+    original_volume: number
+  }
+  sample_video: string | null
+  output: { width: number; height: number; fps: number; crf: number; [k: string]: unknown }
+  overlays: unknown[]
   extra_filters: string[]
-  fit_with_padding: boolean
   min_clip_duration: number
   max_clip_duration: number
   whisper_model: string
   whisper_language: string | null
+}
+
+export interface Voice {
+  id: string
+  name: string
+  lang: string
+  gender: string
+  downloaded: boolean
 }
 
 export interface Settings {
@@ -200,6 +235,21 @@ export function wsUrl(): string {
   return `${base.replace('http', 'ws')}/ws?token=${token}`
 }
 
+export function frameUrl(path: string, at = -1): string {
+  return `${base}/api/frame?path=${encodeURIComponent(path)}&at=${at}&token=${token}`
+}
+
+/** Gera uma amostra da voz e devolve uma URL tocável. */
+export async function voiceSample(voice: string, speed: number, text = ''): Promise<string> {
+  const r = await fetch(`${base}/api/voices/sample`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-clipcraft-token': token },
+    body: JSON.stringify({ voice, speed, text })
+  })
+  if (!r.ok) throw new ApiError((await r.json().catch(() => ({}))).detail ?? 'Falha ao gerar a voz')
+  return URL.createObjectURL(await r.blob())
+}
+
 export function mediaUrl(jobId: string, file: string): string {
   return `${base}/media/${encodeURIComponent(jobId)}/${encodeURIComponent(file)}?token=${token}`
 }
@@ -253,6 +303,8 @@ export const api = {
   retryJob: (id: string) => req<Job>('POST', `/api/jobs/${id}/retry`),
   deleteJob: (id: string) => req('DELETE', `/api/jobs/${id}`),
   deleteClip: (id: string, file: string) => req('DELETE', `/api/jobs/${id}/clips/${encodeURIComponent(file)}`),
+  voices: () => req<Voice[]>('GET', '/api/voices'),
+  downloadVoice: (voice: string) => req<SetupTask>('POST', '/api/voices/download', { voice }),
   lives: () => req<LiveSession[]>('GET', '/api/lives'),
   startLive: (b: {
     url: string

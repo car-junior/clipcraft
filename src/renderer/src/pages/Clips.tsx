@@ -39,6 +39,11 @@ function Player({ item, onClose }: { item: Item; onClose(): void }) {
             <span className="text-muted">Por que a IA escolheu: </span>
             {clip.reason || '—'}
           </p>
+          {clip.narration && (
+            <p className="mt-3 text-sm leading-relaxed text-white/80">
+              <span className="text-muted">Narração: </span>“{clip.narration}”
+            </p>
+          )}
           <p className="mt-3 break-all text-xs text-muted">Origem: {job.title}</p>
           <div className="mt-auto flex flex-wrap gap-2 pt-5">
             <Button variant="primary" icon={<FolderOpen className="size-4" />} onClick={() => bridge.showItem(path)}>
@@ -112,9 +117,9 @@ export function ClipsPage() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
           {items.map((i) => (
             <div key={i.job.id + i.clip.file} className="group overflow-hidden rounded-2xl border border-line bg-panel">
-              <button onClick={() => setPlaying(i)} className="relative block aspect-[9/12] w-full overflow-hidden bg-black">
+              <button onClick={() => setPlaying(i)} className="relative block aspect-[9/16] w-full overflow-hidden bg-black">
                 {i.clip.thumbnail ? (
-                  <img src={mediaUrl(i.job.id, i.clip.thumbnail)} alt="" className="h-full w-full object-contain transition group-hover:scale-105" />
+                  <img src={mediaUrl(i.job.id, i.clip.thumbnail)} alt="" className="h-full w-full object-cover transition group-hover:scale-105" />
                 ) : (
                   <Film className="mx-auto size-8 text-muted" />
                 )}

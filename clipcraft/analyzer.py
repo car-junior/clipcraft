@@ -159,3 +159,50 @@ def merge_suggestions(
         else:
             merged.append(current)
     return merged
+
+
+TONES = {
+    "empolgado": "empolgado, com energia, como quem mostra algo incrível para um amigo",
+    "informativo": "claro e informativo, explicando o que está acontecendo",
+    "engraçado": "bem-humorado, com uma piada leve",
+    "dramático": "dramático, criando suspense",
+}
+
+
+def write_narration(
+    client: OpenAI,
+    model: str,
+    frames: list,
+    context: str,
+    seconds: float,
+    tone: str = "empolgado",
+    language: str = "pt",
+    extra: str = "",
+) -> str:
+    """Pede para o modelo de visão escrever o texto curto da narração do clipe."""
+    max_words = max(6, int(seconds * 2.4))
+    lang = "português do Brasil" if language == "pt" else "English"
+    images = [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frame_to_base64(f)}"}}
+        for f in frames[:4]
+    ]
+    prompt = (
+        f"Estas imagens são de um clipe curto (Short) de {seconds:.0f} segundos sobre: \"{context}\". {extra}\n"
+        f"Escreva o texto que um narrador vai FALAR por cima do clipe, em {lang}, tom "
+        f"{TONES.get(tone, tone)}. No máximo {max_words} palavras. Comente o que aparece nas imagens. "
+        f"Sem emojis, sem hashtags, sem aspas, sem título. Responda só com o texto da fala."
+    )
+    r = client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": [{"type": "text", "text": prompt}, *images]}],
+        max_tokens=200,
+        temperature=0.7,
+    )
+    text = re.sub(r"<think>.*?</think>", "", r.choices[0].message.content or "", flags=re.S)
+    text = text.strip().strip('"“”').replace("\n", " ")
+    words = text.split()
+    if len(words) > max_words:  # corta na última frase completa que couber
+        cut = " ".join(words[:max_words])
+        end = max(cut.rfind("."), cut.rfind("!"), cut.rfind("?"))
+        text = cut[: end + 1] if end > len(cut) * 0.5 else cut
+    return text

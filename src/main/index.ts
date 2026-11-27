@@ -167,6 +167,14 @@ ipcMain.handle('dialog:openVideo', async () => {
   })
   return r.canceled ? null : r.filePaths[0]
 })
+ipcMain.handle('dialog:openAudio', async () => {
+  const r = await dialog.showOpenDialog(win!, {
+    title: 'Escolha a música de fundo',
+    properties: ['openFile'],
+    filters: [{ name: 'Áudio', extensions: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'] }]
+  })
+  return r.canceled ? null : r.filePaths[0]
+})
 ipcMain.handle('dialog:openFolder', async () => {
   const r = await dialog.showOpenDialog(win!, { title: 'Escolha uma pasta', properties: ['openDirectory', 'createDirectory'] })
   return r.canceled ? null : r.filePaths[0]

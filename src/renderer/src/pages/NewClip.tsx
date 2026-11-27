@@ -1,13 +1,13 @@
-import { useEffect, useState, type DragEvent } from 'react'
-import { ChevronDown, FileVideo, Link2, Sparkles, Upload, Wand2 } from 'lucide-react'
-import { api, bridge, DEFAULT_OPTIONS, type JobOptions } from '../lib/api'
+import { useEffect, useState, type DragEvent, type ReactNode } from 'react'
+import { ChevronDown, FileVideo, Link2, Mic, Music2, Sparkles, Upload, Wand2, X } from 'lucide-react'
+import { api, bridge, DEFAULT_OPTIONS, frameUrl, type JobOptions } from '../lib/api'
 import { useStore } from '../lib/store'
 import { Button, Card, Field, Input, PageHeader, Slider, TextArea, Toggle, cx } from '../components/ui'
-import { TemplatePreview, formatLabel } from '../components/TemplatePreview'
+import { ShortPreview, layoutName } from '../components/TemplatePreview'
 
-const SUGGESTIONS = ['carros batendo', 'gols e quase-gols', 'momentos engraçados', 'reações exageradas', 'jogadas incríveis', 'quedas e tombos']
+const SUGGESTIONS = ['carros batendo', 'andando de carro pela cidade', 'gols e quase-gols', 'momentos engraçados', 'reações exageradas', 'jogadas incríveis']
 
-function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children: React.ReactNode }) {
+function Step({ n, title, done, children, aside }: { n: number; title: string; done: boolean; children: ReactNode; aside?: ReactNode }) {
   return (
     <Card className="p-5 sm:p-6">
       <div className="mb-4 flex items-center gap-3">
@@ -19,48 +19,119 @@ function Step({ n, title, done, children }: { n: number; title: string; done: bo
         >
           {n}
         </span>
-        <h2 className="text-lg font-semibold">{title}</h2>
+        <h2 className="flex-1 text-lg font-semibold">{title}</h2>
+        {aside}
       </div>
       {children}
     </Card>
   )
 }
 
+/** Escolher um vídeo: link ou arquivo do PC (também aceita arrastar). */
+function VideoInput({ label, value, onChange }: { label?: string; value: string; onChange(v: string): void }) {
+  const [mode, setMode] = useState<'url' | 'file'>(value && !/^https?:/.test(value) ? 'file' : 'url')
+  const [drag, setDrag] = useState(false)
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setDrag(false)
+    const f = e.dataTransfer.files[0]
+    if (f) {
+      setMode('file')
+      onChange(bridge.pathForFile(f))
+    }
+  }
+  return (
+    <div onDragOver={(e) => (e.preventDefault(), setDrag(true))} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        {label && <span className="text-sm font-semibold">{label}</span>}
+        <div className="inline-flex rounded-xl border border-line bg-bg p-1">
+          {(['url', 'file'] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => {
+                setMode(m)
+                onChange('')
+              }}
+              className={cx(
+                'flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition',
+                mode === m ? 'bg-panel-2 text-white shadow' : 'text-muted hover:text-white'
+              )}
+            >
+              {m === 'url' ? <Link2 className="size-4" /> : <FileVideo className="size-4" />}
+              {m === 'url' ? 'Link' : 'Arquivo do PC'}
+            </button>
+          ))}
+        </div>
+      </div>
+      {mode === 'url' ? (
+        <Input placeholder="https://www.youtube.com/watch?v=..." value={value} onChange={(e) => onChange(e.target.value)} />
+      ) : (
+        <button
+          onClick={async () => {
+            const p = await bridge.openVideo()
+            if (p) onChange(p)
+          }}
+          className={cx(
+            'flex w-full flex-col items-center gap-1.5 rounded-xl border-2 border-dashed px-4 py-6 text-center transition',
+            drag ? 'border-accent bg-accent/10' : 'border-line hover:border-accent/60 hover:bg-panel-2'
+          )}
+        >
+          <Upload className="size-6 text-accent" />
+          {value ? (
+            <span className="break-all text-sm font-medium">{value}</span>
+          ) : (
+            <span className="text-sm font-medium">Clique para escolher ou arraste o vídeo aqui</span>
+          )}
+        </button>
+      )}
+    </div>
+  )
+}
+
+const okSource = (s: string) => /^https?:\/\/\S+$/.test(s.trim()) || (!!s && !/^https?:/.test(s))
+
 export function NewClipPage() {
   const { templates, go, toast, setFocusJob, health } = useStore()
-  const [mode, setMode] = useState<'url' | 'file'>('url')
-  const [url, setUrl] = useState('')
-  const [file, setFile] = useState('')
-  const [context, setContext] = useState('')
   const [template, setTemplate] = useState('')
+  const [source, setSource] = useState('')
+  const [second, setSecond] = useState('')
+  const [context, setContext] = useState('')
   const [opts, setOpts] = useState<JobOptions>(DEFAULT_OPTIONS)
+  const [music, setMusic] = useState('')
+  const [musicVol, setMusicVol] = useState(15)
+  const [narrMode, setNarrMode] = useState<'ai' | 'fixed'>('ai')
+  const [narrText, setNarrText] = useState('')
   const [advanced, setAdvanced] = useState(false)
   const [sending, setSending] = useState(false)
-  const [dragging, setDragging] = useState(false)
 
   useEffect(() => {
     if (!template && templates.length) setTemplate(templates[0].name)
   }, [templates, template])
 
-  const source = mode === 'url' ? url.trim() : file
-  const sourceOk = mode === 'url' ? /^https?:\/\/\S+$/.test(source) : !!file
+  const tpl = templates.find((t) => t.name === template)
+  const comparison = tpl?.layout === 'comparison'
+  const sourceOk = okSource(source) && (!comparison || okSource(second))
   const contextOk = context.trim().length >= 2
-  const ready = sourceOk && contextOk && !!template
-
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault()
-    setDragging(false)
-    const f = e.dataTransfer.files[0]
-    if (f) {
-      setMode('file')
-      setFile(bridge.pathForFile(f))
-    }
-  }
+  const narrOk = !tpl?.narration.enabled || narrMode === 'ai' || narrText.trim().length > 3
+  const ready = !!tpl && sourceOk && contextOk && narrOk
 
   const submit = async () => {
     setSending(true)
     try {
-      const job = await api.createJob({ source, context: context.trim(), template, options: opts })
+      const job = await api.createJob({
+        source: source.trim(),
+        context: context.trim(),
+        template,
+        options: {
+          ...opts,
+          second_source: comparison ? second.trim() : '',
+          music_path: music,
+          music_volume: musicVol / 100,
+          narration_mode: narrMode,
+          narration_text: narrText.trim()
+        }
+      })
       toast('Corte enviado para a fila', 'ok')
       setFocusJob(job.id)
       go('queue')
@@ -71,78 +142,75 @@ export function NewClipPage() {
     }
   }
 
-  return (
-    <div onDragOver={(e) => (e.preventDefault(), setDragging(true))} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
-      <PageHeader
-        title="Novo corte"
-        subtitle="Diga de onde vem o vídeo, o que você quer encontrar e como o clipe deve ficar."
-      />
+  const localFrame = (p: string) => (p && !/^https?:/.test(p) ? frameUrl(p) : null)
 
-      <div className="grid gap-5 xl:grid-cols-[1fr_340px]">
+  return (
+    <div>
+      <PageHeader title="Novo corte" subtitle="Escolha como o Short vai ficar, mande o vídeo e diga o que a IA deve procurar." />
+
+      <div className="grid gap-5 xl:grid-cols-[1fr_320px]">
         <div className="space-y-5">
-          <Step n={1} title="De onde vem o vídeo?" done={sourceOk}>
-            <div className="mb-4 inline-flex rounded-xl border border-line bg-bg p-1">
-              {(['url', 'file'] as const).map((m) => (
+          <Step
+            n={1}
+            title="Como o Short vai ficar?"
+            done={!!tpl}
+            aside={
+              <button className="text-sm text-accent hover:underline" onClick={() => go('templates')}>
+                Criar / editar templates
+              </button>
+            }
+          >
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {templates.map((t) => (
                 <button
-                  key={m}
-                  onClick={() => setMode(m)}
+                  key={t.name}
+                  onClick={() => setTemplate(t.name)}
                   className={cx(
-                    'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition',
-                    mode === m ? 'bg-panel-2 text-white shadow' : 'text-muted hover:text-white'
+                    'flex flex-col items-center gap-2 rounded-xl border p-3 transition',
+                    template === t.name ? 'border-accent bg-accent/10 ring-2 ring-accent/30' : 'border-line hover:border-accent/50'
                   )}
                 >
-                  {m === 'url' ? <Link2 className="size-4" /> : <FileVideo className="size-4" />}
-                  {m === 'url' ? 'Link' : 'Arquivo do PC'}
+                  <ShortPreview t={t} className="w-24" sample={t.sample_video ? frameUrl(t.sample_video) : null} />
+                  <span className="w-full truncate text-center text-sm font-medium">{t.name}</span>
+                  <span className="-mt-1.5 text-[11px] text-muted">
+                    {layoutName(t.layout)}
+                    {t.narration.enabled && ' · voz'}
+                  </span>
                 </button>
               ))}
             </div>
-            {mode === 'url' ? (
-              <Field label="Link do vídeo" hint="YouTube, Twitch (VOD), Kick, X e outros sites suportados pelo yt-dlp. Para live ao vivo use a aba Lives.">
-                <Input placeholder="https://www.youtube.com/watch?v=..." value={url} onChange={(e) => setUrl(e.target.value)} />
-              </Field>
-            ) : (
-              <button
-                onClick={async () => {
-                  const p = await bridge.openVideo()
-                  if (p) setFile(p)
-                }}
-                className={cx(
-                  'flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center transition',
-                  dragging ? 'border-accent bg-accent/10' : 'border-line hover:border-accent/60 hover:bg-panel-2'
-                )}
-              >
-                <Upload className="size-7 text-accent" />
-                {file ? (
-                  <span className="break-all text-sm font-medium">{file}</span>
-                ) : (
-                  <>
-                    <span className="text-sm font-medium">Clique para escolher ou arraste um vídeo aqui</span>
-                    <span className="text-xs text-muted">mp4, mkv, mov, webm, ts…</span>
-                  </>
-                )}
-              </button>
-            )}
           </Step>
 
-          <Step n={2} title="O que você quer tirar do vídeo?" done={contextOk}>
-            <Field
-              label="Descreva o momento"
-              hint="Seja específico. A IA olha os frames (e o áudio) e só corta o que combinar com isso."
-            >
-              <TextArea
-                rows={3}
-                placeholder="Ex.: carros batendo ou capotando, de preferência com o impacto visível"
-                value={context}
-                onChange={(e) => setContext(e.target.value)}
-              />
-            </Field>
+          <Step n={2} title={comparison ? 'Quais vídeos vamos comparar?' : 'De onde vem o vídeo?'} done={sourceOk}>
+            {comparison ? (
+              <div className="space-y-5">
+                <VideoInput label={`Em cima: ${tpl?.labels.top_text || 'vídeo 1'}`} value={source} onChange={setSource} />
+                <div className="border-t border-line" />
+                <VideoInput label={`Embaixo: ${tpl?.labels.bottom_text || 'vídeo 2'}`} value={second} onChange={setSecond} />
+              </div>
+            ) : (
+              <VideoInput value={source} onChange={setSource} />
+            )}
+            <p className="mt-3 text-xs text-muted">
+              Links do YouTube, Twitch (VOD), Kick, X e outros sites. Para gravar uma live ao vivo, use a aba Lives.
+            </p>
+          </Step>
+
+          <Step n={3} title="O que a IA deve procurar?" done={contextOk}>
+            <TextArea
+              rows={3}
+              placeholder={comparison ? 'Ex.: andando de carro pela cidade' : 'Ex.: carros batendo ou capotando, com o impacto visível'}
+              value={context}
+              onChange={(e) => setContext(e.target.value)}
+            />
+            <p className="mt-2 text-xs text-muted">
+              {comparison
+                ? 'A IA procura isso nos dois vídeos e coloca os melhores momentos lado a lado (um em cima, outro embaixo).'
+                : 'Seja específico. A IA olha os frames (e o áudio) e só corta o que combinar.'}
+            </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {SUGGESTIONS.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setContext(s)}
-                  className="rounded-full border border-line px-3 py-1 text-xs text-muted transition hover:border-accent hover:text-white"
-                >
+                <button key={s} onClick={() => setContext(s)} className="rounded-full border border-line px-3 py-1 text-xs text-muted transition hover:border-accent hover:text-white">
                   <Sparkles className="mr-1 inline size-3" />
                   {s}
                 </button>
@@ -150,35 +218,75 @@ export function NewClipPage() {
             </div>
           </Step>
 
-          <Step n={3} title="Como o clipe deve ficar?" done={!!template}>
-            {templates.length === 0 ? (
-              <p className="text-sm text-muted">Nenhum template. Crie um na aba Templates.</p>
-            ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                {templates.map((t) => (
-                  <button
-                    key={t.name}
-                    onClick={() => setTemplate(t.name)}
-                    className={cx(
-                      'rounded-xl border p-3 text-left transition',
-                      template === t.name ? 'border-accent bg-accent/10 ring-2 ring-accent/30' : 'border-line hover:border-accent/50'
-                    )}
+          <Step n={4} title="Extras (opcional)" done={!!music || !!tpl?.narration.enabled}>
+            <div className="space-y-5">
+              <div>
+                <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                  <Music2 className="size-4 text-accent" /> Música de fundo
+                </div>
+                {music ? (
+                  <div className="space-y-3 rounded-xl border border-line p-3">
+                    <div className="flex items-center gap-2 text-sm">
+                      <span className="min-w-0 flex-1 truncate" title={music}>
+                        {music.split(/[\\/]/).pop()}
+                      </span>
+                      <button onClick={() => setMusic('')} className="text-muted hover:text-red-300" title="Tirar a música">
+                        <X className="size-4" />
+                      </button>
+                    </div>
+                    <Field label="Volume da música" hint="A música repete até o fim do Short e some suavemente no final.">
+                      <Slider value={musicVol} min={2} max={60} format={(v) => `${v}%`} onChange={setMusicVol} />
+                    </Field>
+                  </div>
+                ) : (
+                  <Button
+                    icon={<Music2 className="size-4" />}
+                    onClick={async () => {
+                      const p = await bridge.openAudio()
+                      if (p) setMusic(p)
+                    }}
                   >
-                    <div className="mb-3 flex h-36 items-center justify-center">
-                      <TemplatePreview t={t} className={t.output.width > t.output.height ? 'w-full' : 'h-36'} />
-                    </div>
-                    <div className="truncate text-sm font-medium">{t.name}</div>
-                    <div className="text-xs text-muted">
-                      {formatLabel(t)}
-                      {t.captions.enabled && ' · legendas'}
-                    </div>
-                  </button>
-                ))}
+                    Escolher música (mp3, wav…)
+                  </Button>
+                )}
               </div>
-            )}
-            <button className="mt-3 text-sm text-accent hover:underline" onClick={() => go('templates')}>
-              Criar ou editar templates →
-            </button>
+
+              {tpl?.narration.enabled ? (
+                <div>
+                  <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                    <Mic className="size-4 text-accent" /> Narração
+                  </div>
+                  <div className="mb-3 grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        ['ai', 'A IA escreve', 'Olha cada clipe e cria a fala'],
+                        ['fixed', 'Eu escrevo', 'O mesmo texto em todos os clipes']
+                      ] as const
+                    ).map(([v, l, h]) => (
+                      <button
+                        key={v}
+                        onClick={() => setNarrMode(v)}
+                        className={cx('rounded-xl border px-3 py-2.5 text-left text-sm', narrMode === v ? 'border-accent bg-accent/10' : 'border-line hover:border-accent/50')}
+                      >
+                        <span className="block font-medium">{l}</span>
+                        <span className="block text-xs text-muted">{h}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {narrMode === 'fixed' && (
+                    <TextArea rows={3} placeholder="O que a voz vai falar…" value={narrText} onChange={(e) => setNarrText(e.target.value)} />
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-muted">
+                  Quer uma voz narrando? Ligue a narração no template (aba Narração em{' '}
+                  <button className="underline" onClick={() => go('templates')}>
+                    Templates
+                  </button>
+                  ).
+                </p>
+              )}
+            </div>
           </Step>
 
           <Card>
@@ -188,70 +296,68 @@ export function NewClipPage() {
             </button>
             {advanced && (
               <div className="grid gap-5 border-t border-line px-5 py-5 sm:grid-cols-2 sm:px-6">
-                <Field label="Quantos clipes no máximo">
+                <Field label="Quantos Shorts no máximo">
                   <Slider value={opts.top_k} min={1} max={20} onChange={(v) => setOpts({ ...opts, top_k: v })} />
                 </Field>
                 <Field label="Nota mínima (0–10)" hint="Mais baixa = mais clipes, menos certeiros.">
                   <Slider value={opts.score_threshold} min={0} max={10} step={0.5} onChange={(v) => setOpts({ ...opts, score_threshold: v })} />
                 </Field>
-                <Field label="Olhar um frame a cada" hint="Menor = mais preciso, mais caro.">
+                <Field label="Olhar um frame a cada" hint="Menor = mais preciso e mais lento.">
                   <Slider value={opts.interval} min={0.5} max={10} step={0.5} format={(v) => `${v}s`} onChange={(v) => setOpts({ ...opts, interval: v })} />
                 </Field>
-                <Field label="Tamanho da janela analisada">
-                  <Slider value={opts.window} min={4} max={60} step={1} format={(v) => `${v}s`} onChange={(v) => setOpts({ ...opts, window: v, stride: Math.min(opts.stride, v) })} />
+                <Field label="Tamanho do trecho analisado">
+                  <Slider value={opts.window} min={4} max={60} format={(v) => `${v}s`} onChange={(v) => setOpts({ ...opts, window: v, stride: Math.min(opts.stride, v) })} />
                 </Field>
-                <Field label="Avanço entre janelas">
-                  <Slider value={opts.stride} min={1} max={opts.window} step={1} format={(v) => `${v}s`} onChange={(v) => setOpts({ ...opts, stride: v })} />
+                <Field label="Avanço entre trechos">
+                  <Slider value={opts.stride} min={1} max={opts.window} format={(v) => `${v}s`} onChange={(v) => setOpts({ ...opts, stride: v })} />
                 </Field>
                 <div className="pt-6">
-                  <Toggle
-                    checked={opts.use_audio}
-                    onChange={(v) => setOpts({ ...opts, use_audio: v })}
-                    label="Usar o áudio na análise"
-                    hint="Transcreve com Whisper e manda o texto junto com os frames."
-                  />
+                  <Toggle checked={opts.use_audio} onChange={(v) => setOpts({ ...opts, use_audio: v })} label="Usar o áudio na análise" hint="Transcreve com Whisper e manda o texto junto com os frames." />
                 </div>
               </div>
             )}
           </Card>
         </div>
 
-        {/* Resumo fixo ao lado em telas grandes */}
+        {/* Prévia + gerar */}
         <div className="xl:sticky xl:top-8 xl:self-start">
-          <Card className="p-5 sm:p-6">
-            <h3 className="mb-4 flex items-center gap-2 font-semibold">
-              <Wand2 className="size-4 text-accent" /> Resumo
-            </h3>
-            <dl className="space-y-3 text-sm">
-              <div>
-                <dt className="text-muted">Vídeo</dt>
-                <dd className="break-all">{source || '—'}</dd>
+          <Card className="p-5">
+            {tpl && (
+              <ShortPreview
+                t={tpl}
+                sample={localFrame(source) ?? (tpl.sample_video ? frameUrl(tpl.sample_video) : null)}
+                secondSample={localFrame(second)}
+                className="mx-auto mb-5 w-[200px]"
+                badges
+                music={!!music}
+              />
+            )}
+            <dl className="space-y-2 text-sm">
+              <div className="flex gap-2">
+                <dt className="w-20 shrink-0 text-muted">Estilo</dt>
+                <dd className="min-w-0 truncate">{tpl ? `${tpl.name} (${layoutName(tpl.layout)})` : '—'}</dd>
               </div>
-              <div>
-                <dt className="text-muted">Procurar</dt>
-                <dd>{context.trim() || '—'}</dd>
+              <div className="flex gap-2">
+                <dt className="w-20 shrink-0 text-muted">Procurar</dt>
+                <dd className="min-w-0">{context.trim() || '—'}</dd>
               </div>
-              <div>
-                <dt className="text-muted">Template</dt>
-                <dd>{template || '—'}</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Até</dt>
+              <div className="flex gap-2">
+                <dt className="w-20 shrink-0 text-muted">Shorts</dt>
                 <dd>
-                  {opts.top_k} clipe(s) com nota ≥ {opts.score_threshold}
+                  até {opts.top_k}, nota ≥ {opts.score_threshold}
                 </dd>
               </div>
             </dl>
             <Button
               variant="primary"
               size="lg"
-              className="mt-6 w-full"
+              className="mt-5 w-full"
               disabled={!ready || !health?.ready}
               loading={sending}
               icon={<Wand2 className="size-5" />}
               onClick={submit}
             >
-              Gerar clipes
+              Gerar Shorts
             </Button>
             {!health?.ready ? (
               <p className="mt-3 text-center text-xs text-amber-200">
@@ -262,7 +368,7 @@ export function NewClipPage() {
                 .
               </p>
             ) : (
-              !ready && <p className="mt-3 text-center text-xs text-muted">Preencha os 3 passos para continuar.</p>
+              !ready && <p className="mt-3 text-center text-xs text-muted">Complete os passos 1, 2 e 3.</p>
             )}
           </Card>
         </div>

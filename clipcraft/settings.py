@@ -65,10 +65,20 @@ def save_settings(s: Settings) -> None:
 
 
 def templates_dir() -> Path:
-    """Templates do usuario. Na primeira vez copia os exemplos do projeto."""
+    """Templates do usuário. Copia os exemplos do projeto que ainda não foram copiados
+    (um apagado pelo usuário não volta: os nomes já copiados ficam em .seeded)."""
     d = data_dir() / "templates"
-    if not d.exists():
-        d.mkdir(parents=True)
-        for f in (PROJECT_ROOT / "templates").glob("*.json"):
-            shutil.copy(f, d / f.name)
+    d.mkdir(parents=True, exist_ok=True)
+    marker = d / ".seeded"
+    seeded = set(marker.read_text(encoding="utf-8").split()) if marker.exists() else set()
+    if not marker.exists():
+        # exemplos da primeira versão (antes dos 3 estilos de Short)
+        for old in ("square.json", "vertical_short.json"):
+            (d / old).unlink(missing_ok=True)
+    for f in sorted((PROJECT_ROOT / "templates").glob("*.json")):
+        if f.name not in seeded:
+            if not (d / f.name).exists():
+                shutil.copy(f, d / f.name)
+            seeded.add(f.name)
+    marker.write_text(" ".join(sorted(seeded)), encoding="utf-8")
     return d

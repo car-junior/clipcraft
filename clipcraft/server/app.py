@@ -213,6 +213,77 @@ def test_ai():
         return {"ok": False, "error": str(exc)[:400]}
 
 
+# ---------------- vozes (narração) ----------------
+@app.get("/api/voices")
+def list_voices():
+    from clipcraft import narrator
+
+    return [{**v, "downloaded": narrator.is_voice_downloaded(v["id"])} for v in narrator.VOICES]
+
+
+class VoiceIn(BaseModel):
+    voice: str
+    speed: float = 1.0
+    text: str = ""
+
+
+@app.post("/api/voices/download")
+def download_voice(body: VoiceIn):
+    from clipcraft import narrator
+
+    narrator.voice_info(body.voice)
+
+    def work(t):
+        narrator.download_voice(body.voice, lambda f, msg: setup_manager.tasks.update(t, f, msg))
+        t.message = "Voz pronta"
+
+    return _task(setup_manager.tasks.run(f"voice:{body.voice}", f"Voz {body.voice}", work))
+
+
+@app.post("/api/voices/sample")
+def voice_sample(body: VoiceIn):
+    """Gera uma amostra curta da voz e devolve o .wav."""
+    import tempfile
+
+    from clipcraft import narrator
+
+    info = narrator.voice_info(body.voice)
+    text = body.text.strip()[:300] or (
+        "Olha só esse momento! Ninguém esperava que isso fosse acontecer." if body.voice.startswith("pt")
+        else "Check this out! Nobody expected that to happen.")
+    out = Path(tempfile.gettempdir()) / f"clipcraft-sample-{info['id']}.wav"
+    try:
+        narrator.synthesize(text, body.voice, out, body.speed)
+    except Exception as exc:
+        raise HTTPException(400, f"Não consegui gerar a voz: {exc}")
+    return FileResponse(out, media_type="audio/wav")
+
+
+# ---------------- imagem de exemplo (editor de templates) ----------------
+@app.get("/api/frame")
+def video_frame(path: str, at: float = -1):
+    """Um frame do vídeo de exemplo, para marcar a câmera e pré-visualizar."""
+    import hashlib
+    import tempfile
+
+    from clipcraft.clip_generator import grab_frame
+    from clipcraft.utils import video_duration
+
+    p = Path(path)
+    if not p.is_file():
+        raise HTTPException(404, "Vídeo não encontrado.")
+    if at < 0:
+        at = min(30.0, video_duration(p) * 0.3)
+    key = hashlib.md5(f"{p}{p.stat().st_mtime}{at}".encode()).hexdigest()[:12]
+    out = Path(tempfile.gettempdir()) / f"clipcraft-frame-{key}.jpg"
+    if not out.exists():
+        try:
+            grab_frame(p, at, out)
+        except Exception as exc:
+            raise HTTPException(400, str(exc))
+    return FileResponse(out, media_type="image/jpeg")
+
+
 # ---------------- templates ----------------
 def _tpl_path(name: str) -> Path:
     if not NAME_RE.match(name):
@@ -260,15 +331,33 @@ class JobIn(BaseModel):
     options: dict = Field(default_factory=dict)
 
 
+def _check_source(src: str, what: str) -> str:
+    src = (src or "").strip().strip('"')
+    if not src:
+        raise HTTPException(400, f"Falta {what}.")
+    if not src.startswith(("http://", "https://")) and not Path(src).is_file():
+        raise HTTPException(400, f"Não achei {what}: {src}")
+    return src
+
+
 @app.post("/api/jobs")
 def create_job(body: JobIn):
-    src = body.source.strip().strip('"')
-    if not src.startswith(("http://", "https://")) and not Path(src).exists():
-        raise HTTPException(400, "Arquivo não encontrado.")
+    from clipcraft.template import load_template
+
     try:
-        return jobs.submit(src, body.context.strip(), body.template, body.options).public()
+        tpl = load_template(_tpl_path(body.template))
     except FileNotFoundError:
         raise HTTPException(400, "Template não encontrado.")
+    src = _check_source(body.source, "o vídeo")
+    opts = dict(body.options)
+    if tpl.layout == "comparison":
+        opts["second_source"] = _check_source(opts.get("second_source", ""), "o segundo vídeo (de baixo)")
+    else:
+        opts.pop("second_source", None)
+    if opts.get("music_path"):
+        if not Path(opts["music_path"]).is_file():
+            raise HTTPException(400, "Não achei o arquivo da música.")
+    return jobs.submit(src, body.context.strip(), body.template, opts).public()
 
 
 @app.get("/api/jobs")

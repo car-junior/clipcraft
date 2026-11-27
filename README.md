@@ -6,11 +6,16 @@ Inspirado no [PeakCut](https://github.com/haziqahmedqasmi/peakcut), mas mais sim
 
 ## O que ele faz
 
-- **Novo corte em 3 passos:** link (YouTube, Twitch VOD, Kick…) ou arquivo do PC (dá para arrastar), o que procurar e o template.
+- **Tudo vira Short (1080×1920), em 3 estilos:**
+  - **Tela cheia:** a gameplay ocupa a tela toda (preenchendo ou inteira com fundo desfocado).
+  - **Live + gameplay:** do mesmo vídeo da live, a câmera do streamer vai para cima e o jogo para baixo. Você marca a câmera arrastando um quadrado sobre uma imagem do vídeo.
+  - **Comparação:** dois vídeos empilhados (ex.: GTA 5 × GTA 6). A IA procura o mesmo tipo de momento ("andando de carro") nos dois e alinha os melhores.
+- **Novo corte em 4 passos:** estilo do Short, vídeo(s) (link ou arquivo, dá para arrastar), o que procurar e extras: **música de fundo** (repete até o fim, com volume) e **narração** (a IA escreve olhando o clipe, ou você escreve).
+- **Narração com voz local (Piper):** vozes em português e inglês, com botão para ouvir, tom (empolgado, informativo, engraçado, dramático) e velocidade. A legenda mostra exatamente o texto narrado.
 - **Fila ao vivo:** cada job mostra as etapas (vídeo → áudio → frames → IA → render), o progresso e os registros.
 - **Galeria de clipes:** miniatura, nota de 0 a 10, o motivo que a IA deu, player e "mostrar na pasta".
 - **Lives:** grava uma live em blocos de N minutos; cada bloco fechado vira um corte automático enquanto a live continua.
-- **Editor de templates com pré-visualização:** 9:16, 4:5, 1:1 e 16:9; preencher a tela ou mostrar tudo; legendas palavra por palavra com destaque; @ do canal; filtros ffmpeg extras.
+- **Editor de templates com prévia no celular:** escolha o estilo e personalize em abas: Estilo, Legenda (fonte, cores, tamanho, posição, palavra destacada), Narração, Canal (@ com cor e fundo) e Duração. Dá para ver a prévia com a imagem de um vídeo seu.
 - **Configurar (instalação guiada):** um botão "Instalar tudo" ou passo a passo: ffmpeg portátil, Ollama (instala e liga sozinho), modelo de visão (Qwen3-VL 2B/4B/8B ou Gemma 3, com tamanho e recomendação; clicou, baixou e já está em uso) e modelo do Whisper. Tem botão para testar se a IA enxerga uma imagem.
 - **Interface responsiva:** barra lateral completa em tela grande, só ícones em tela média e navegação inferior em janela estreita.
 
@@ -78,7 +83,8 @@ Para usar outro Python, defina `CLIPCRAFT_PYTHON` com o caminho do executável a
 3. **Frames:** o ffmpeg tira um frame a cada N segundos e agrupa em janelas (ex.: 10 s, avançando 5 s).
 4. **IA:** cada janela (3 frames + o que foi falado) vai para o modelo de visão no Ollama local, junto com o seu contexto. Ela responde se é relevante, uma nota e o início e fim sugeridos.
 5. **Cortes:** trechos vizinhos são unidos, filtrados pela nota mínima e ordenados; ficam os N melhores.
-6. **Render:** o ffmpeg aplica o template (escala, crop ou barras, legendas ASS e textos) e gera MP4 e miniatura.
+6. **Narração (opcional):** o modelo de visão escreve a fala olhando o clipe, o Piper gera a voz e o Whisper marca o tempo de cada palavra para a legenda.
+7. **Render:** o ffmpeg monta o Short no estilo do template (recortes, empilhamento, divisória, etiquetas, @ do canal, legendas) e mistura o áudio (som original, narração e música em loop).
 
 Lives: `streamlink` → `ffmpeg -f segment` grava blocos `.ts`; cada bloco fechado entra na fila como um job normal.
 
@@ -102,7 +108,9 @@ clipcraft/
   analyzer.py              conversa com o modelo de visão (Ollama, API compatível com OpenAI)
   transcriber.py           Whisper
   captions.py              gera legendas ASS (palavra por palavra ou linha)
-  clip_generator.py        render com ffmpeg + miniatura
+  clip_generator.py        monta o Short no ffmpeg: 3 estilos, legenda, canal, narração e música
+  narrator.py              narração com voz local (Piper TTS)
+  template.py              formato dos templates (estilo, legenda, canal, narração)
   live_recorder.py         gravação de lives em blocos
   settings.py              ajustes salvos em data/settings.json
   cli.py                   uso por linha de comando (opcional)
