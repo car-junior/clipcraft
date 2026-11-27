@@ -1,5 +1,5 @@
 openai>=1.0.0
-yt-dlp>=2024.0.0
+yt-dlp[default]>=2026.1.0
 streamlink>=6.0.0
 openai-whisper>=20231117
 fastapi>=0.110.0

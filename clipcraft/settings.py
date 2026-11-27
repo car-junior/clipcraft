@@ -28,6 +28,8 @@ class Settings(BaseModel):
     whisper_language: str = ""  # vazio = detectar
     output_dir: str = ""  # vazio = <data>/output
     keep_source_video: bool = True
+    # Alternativa ao login no app: ler cookies de um navegador (chrome, edge, firefox…)
+    cookies_browser: str = ""
 
     def resolved_output_dir(self) -> Path:
         p = Path(self.output_dir) if self.output_dir else data_dir() / "output"

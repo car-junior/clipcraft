@@ -11,6 +11,9 @@ const api = {
   openVideo: (): Promise<string | null> => ipcRenderer.invoke('dialog:openVideo'),
   openAudio: (): Promise<string | null> => ipcRenderer.invoke('dialog:openAudio'),
   openFolder: (): Promise<string | null> => ipcRenderer.invoke('dialog:openFolder'),
+  youtubeLogin: (): Promise<boolean> => ipcRenderer.invoke('youtube:login'),
+  youtubeStatus: (): Promise<{ loggedIn: boolean; file: boolean }> => ipcRenderer.invoke('youtube:status'),
+  youtubeLogout: (): Promise<boolean> => ipcRenderer.invoke('youtube:logout'),
   openPath: (p: string) => ipcRenderer.invoke('shell:openPath', p),
   showItem: (p: string) => ipcRenderer.invoke('shell:showItem', p),
   // Caminho real de um arquivo arrastado para a janela

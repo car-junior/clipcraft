@@ -3,6 +3,7 @@ import { Check, Cpu, Download, FileVideo, FolderOpen, Loader2, Mic, Play, PlugZa
 import { api, bridge, type SetupTask } from '../lib/api'
 import { useStore } from '../lib/store'
 import { Badge, Button, Card, Field, Input, PageHeader, Progress, Select, Toggle, cx } from '../components/ui'
+import { YoutubeCard } from '../components/YoutubeConnect'
 
 /** Barra de progresso de uma instalação em andamento (ou o erro dela). */
 function TaskLine({ task }: { task?: SetupTask }) {
@@ -382,6 +383,8 @@ export function SettingsPage() {
             })}
           </div>
         </StepCard>
+
+        <YoutubeCard />
 
         {/* Preferências */}
         <Card className="space-y-4 p-5 sm:p-6">

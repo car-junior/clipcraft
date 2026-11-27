@@ -38,6 +38,20 @@ def _streamlink_cmd() -> list[str]:
     return [sys.executable, "-m", "streamlink"]
 
 
+def _youtube_cookie_args(url: str) -> list[str]:
+    """Passa a sessão do YouTube (salva pelo app) para o streamlink em lives do YouTube."""
+    from clipcraft.downloader import cookies_file, has_youtube_session
+
+    if "youtu" not in url or not has_youtube_session():
+        return []
+    args: list[str] = []
+    for line in cookies_file().read_text(encoding="utf-8", errors="ignore").splitlines():
+        parts = line.split("\t")
+        if len(parts) == 7 and not line.startswith("#") and "youtube.com" in parts[0]:
+            args += ["--http-cookie", f"{parts[5]}={parts[6]}"]
+    return args
+
+
 class LiveRecorder:
     def __init__(self, config: RecordingConfig):
         self.config = config
@@ -72,7 +86,8 @@ class LiveRecorder:
         pattern = str(self.config.output_dir / "seg_%04d.ts")
         try:
             self._sl = subprocess.Popen(
-                [*_streamlink_cmd(), self.config.url, self.config.quality, "-O", "--hls-live-restart"],
+                [*_streamlink_cmd(), self.config.url, self.config.quality, "-O", "--hls-live-restart",
+                 *_youtube_cookie_args(self.config.url)],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
             self._ff = subprocess.Popen(

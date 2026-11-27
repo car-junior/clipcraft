@@ -12,6 +12,9 @@ export interface Bridge {
   openVideo(): Promise<string | null>
   openAudio(): Promise<string | null>
   openFolder(): Promise<string | null>
+  youtubeLogin(): Promise<boolean>
+  youtubeStatus(): Promise<{ loggedIn: boolean; file: boolean }>
+  youtubeLogout(): Promise<boolean>
   openPath(p: string): Promise<string>
   showItem(p: string): Promise<void>
   pathForFile(f: File): string
@@ -52,6 +55,7 @@ export interface Job {
   progress: number
   message: string
   error: string | null
+  error_code?: string | null
   created_at: number
   finished_at: number | null
   output_dir: string
@@ -167,6 +171,7 @@ export interface Settings {
   whisper_language: string
   output_dir: string
   keep_source_video: boolean
+  cookies_browser: string
   resolved_output_dir: string
 }
 
@@ -279,7 +284,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 export const api = {
   health: () => req<Health>('GET', '/api/health'),
   settings: () => req<Settings>('GET', '/api/settings'),
-  saveSettings: (s: Partial<Pick<Settings, 'whisper_language' | 'output_dir' | 'keep_source_video'>>) =>
+  saveSettings: (s: Partial<Pick<Settings, 'whisper_language' | 'output_dir' | 'keep_source_video' | 'cookies_browser'>>) =>
     req<Settings>('PUT', '/api/settings', s),
   setup: () => req<SetupOverview>('GET', '/api/setup'),
   installAll: () => req<SetupTask>('POST', '/api/setup/all'),
@@ -303,6 +308,8 @@ export const api = {
   retryJob: (id: string) => req<Job>('POST', `/api/jobs/${id}/retry`),
   deleteJob: (id: string) => req('DELETE', `/api/jobs/${id}`),
   deleteClip: (id: string, file: string) => req('DELETE', `/api/jobs/${id}/clips/${encodeURIComponent(file)}`),
+  youtube: () => req<{ session: boolean; browser: string; js_runtime: string }>('GET', '/api/youtube'),
+  youtubeTest: () => req<{ ok: boolean; title?: string; error?: string }>('POST', '/api/youtube/test'),
   voices: () => req<Voice[]>('GET', '/api/voices'),
   downloadVoice: (voice: string) => req<SetupTask>('POST', '/api/voices/download', { voice }),
   lives: () => req<LiveSession[]>('GET', '/api/lives'),

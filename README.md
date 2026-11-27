@@ -118,6 +118,16 @@ templates/                 templates de exemplo (copiados para data/templates)
 tests/                     testes locais
 ```
 
+## YouTube pedindo "confirme que você não é um robô"
+
+O YouTube às vezes bloqueia downloads automáticos e só libera com uma conta logada. Para resolver sem sair do app:
+
+1. Em **Configurar > Conta do YouTube**, clique em **Entrar no YouTube** (ou no botão que aparece no próprio corte que falhou).
+2. Faça login na janela que abrir. Ela fecha sozinha e o app guarda a sessão em `data/cookies/youtube.txt`.
+3. O corte é repetido automaticamente. Lives do YouTube também passam a usar essa sessão.
+
+Alternativa: na mesma tela, escolher um navegador (Firefox, Chrome, Edge…) para o app ler o login dele. Use de preferência uma conta secundária. O app também ativa sozinho um "motor JavaScript" (Deno, Node ou o próprio Electron), que o YouTube passou a exigir.
+
 ## Onde ficam os dados
 
 Em desenvolvimento, tudo fica em `data/` na raiz do projeto (ignorado pelo Git): `settings.json`, `bin/` (ffmpeg portátil, se instalado pelo app), `templates/`, `jobs.json` e `output/<job>/clips/`. No app instalado, fica na pasta de dados do usuário do Electron. A pasta dos clipes pode ser trocada em **Ajustes**.

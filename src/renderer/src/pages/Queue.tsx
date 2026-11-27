@@ -3,6 +3,7 @@ import { Ban, Check, ChevronDown, FolderOpen, ListVideo, Plus, RotateCw, Termina
 import { api, bridge, fmtAgo, mediaUrl, type Job } from '../lib/api'
 import { useStore } from '../lib/store'
 import { Badge, Button, Card, Empty, PageHeader, Progress, cx } from '../components/ui'
+import { YoutubeLoginButton } from '../components/YoutubeConnect'
 
 const STAGES = [
   ['download', 'Vídeo'],
@@ -122,6 +123,12 @@ function JobCard({ job, focused }: { job: Job; focused: boolean }) {
           </div>
         )}
         <p className={cx('mt-3 text-sm', job.status === 'error' ? 'text-red-300' : 'text-white/80')}>{job.message}</p>
+        {job.status === 'error' && job.error_code === 'youtube_login' && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/5 p-3">
+            <YoutubeLoginButton size="sm" label="Entrar no YouTube e repetir" onSuccess={() => act(() => api.retryJob(job.id), 'Corte enviado de novo')} />
+            <span className="text-xs text-muted">Abre uma janela do próprio app. Faça login e ela fecha sozinha.</span>
+          </div>
+        )}
 
         {job.status === 'done' && job.clips.length > 0 && (
           <div className="mt-4 flex items-center gap-2 overflow-x-auto pb-1">

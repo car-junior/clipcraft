@@ -4,9 +4,9 @@
  * - Abre a janela e entrega porta/token para a interface via preload.
  * - Oferece diálogos nativos (escolher vídeo/pasta) e abrir arquivos no Explorer.
  */
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
@@ -37,6 +37,105 @@ function findPython(root: string): string {
   return candidates.find((c) => existsSync(c)) ?? (process.platform === 'win32' ? 'python' : 'python3')
 }
 
+function getDataDir(): string {
+  return app.isPackaged ? join(app.getPath('userData'), 'data') : join(backendRoot(), 'data')
+}
+
+// ---------------- Login no YouTube (sem sair do app) ----------------
+const YT_PARTITION = 'persist:youtube'
+// O Google recusa login em navegadores "embutidos": a janela se apresenta como um Chrome comum.
+const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`
+
+function ytSession() {
+  const ses = session.fromPartition(YT_PARTITION)
+  ses.setUserAgent(CHROME_UA)
+  return ses
+}
+
+function cookiesPath(): string {
+  return join(getDataDir(), 'cookies', 'youtube.txt')
+}
+
+/** Salva os cookies do YouTube/Google no formato que o yt-dlp lê (Netscape). */
+async function exportYoutubeCookies(): Promise<boolean> {
+  const all = await ytSession().cookies.get({})
+  const wanted = all.filter((c) => /(youtube|google)\.com$/.test(c.domain ?? ''))
+  if (!wanted.some((c) => c.name === 'LOGIN_INFO')) return false
+  const lines = ['# Netscape HTTP Cookie File', '# Gerado pelo ClipCraft (Entrar no YouTube)', '']
+  for (const c of wanted) {
+    const raw = c.domain ?? ''
+    const domain = c.hostOnly ? raw.replace(/^\./, '') : raw.startsWith('.') ? raw : `.${raw}`
+    const fields = [
+      domain,
+      domain.startsWith('.') ? 'TRUE' : 'FALSE',
+      c.path ?? '/',
+      c.secure ? 'TRUE' : 'FALSE',
+      String(Math.floor(c.expirationDate ?? 0)),
+      c.name,
+      c.value
+    ]
+    lines.push(fields.join('\t'))
+  }
+  mkdirSync(join(getDataDir(), 'cookies'), { recursive: true })
+  writeFileSync(cookiesPath(), lines.join('\n') + '\n', 'utf-8')
+  return true
+}
+
+async function youtubeLoggedIn(): Promise<boolean> {
+  const c = await ytSession().cookies.get({ name: 'LOGIN_INFO' })
+  return c.length > 0
+}
+
+let ytWin: BrowserWindow | null = null
+
+/** Abre a janela de login. Resolve true quando a sessão foi salva. */
+function openYoutubeLogin(): Promise<boolean> {
+  if (ytWin) {
+    ytWin.focus()
+    return Promise.resolve(false)
+  }
+  ytSession() // aplica o user agent antes de abrir
+  return new Promise((resolve) => {
+    let done = false
+    const w = new BrowserWindow({
+      width: 520,
+      height: 760,
+      parent: win ?? undefined,
+      title: 'Entrar no YouTube — ClipCraft',
+      autoHideMenuBar: true,
+      backgroundColor: '#ffffff',
+      webPreferences: { partition: YT_PARTITION, sandbox: true, contextIsolation: true }
+    })
+    ytWin = w
+    const finish = async (ok: boolean) => {
+      if (done) return
+      done = true
+      resolve(ok)
+      if (!w.isDestroyed()) w.close()
+    }
+    const check = async () => {
+      if (done || w.isDestroyed()) return
+      const url = w.webContents.getURL()
+      if (/^https:\/\/(www\.|m\.)?youtube\.com/.test(url) && (await youtubeLoggedIn())) {
+        // Sai da página do YouTube antes de exportar (evita que os cookies sejam trocados depois)
+        await w.loadURL('https://www.youtube.com/robots.txt').catch(() => null)
+        finish(await exportYoutubeCookies())
+      }
+    }
+    w.webContents.on('did-navigate', check)
+    w.webContents.on('did-navigate-in-page', check)
+    w.webContents.on('did-finish-load', check)
+    w.on('closed', () => {
+      ytWin = null
+      if (!done) exportYoutubeCookies().then(finish, () => finish(false))
+    })
+    w.loadURL(
+      'https://accounts.google.com/ServiceLogin?service=youtube&continue=' +
+        encodeURIComponent('https://www.youtube.com/signin?action_handle_signin=true&next=%2F')
+    )
+  })
+}
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer()
@@ -65,12 +164,20 @@ async function startBackend(): Promise<void> {
   const python = findPython(root)
   const port = await freePort()
   const token = randomBytes(24).toString('hex')
-  const dataDir = app.isPackaged ? join(app.getPath('userData'), 'data') : join(root, 'data')
+  const dataDir = getDataDir()
 
   pushLog(`Iniciando backend: ${python} -m clipcraft.server --port ${port}`)
   py = spawn(python, ['-m', 'clipcraft.server', '--port', String(port), '--data', dataDir], {
     cwd: root,
-    env: { ...process.env, CLIPCRAFT_TOKEN: token, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
+    env: {
+      ...process.env,
+      CLIPCRAFT_TOKEN: token,
+      PYTHONUNBUFFERED: '1',
+      PYTHONIOENCODING: 'utf-8',
+      // O executável do Electron também serve de "Node" para o yt-dlp resolver os desafios do YouTube
+      CLIPCRAFT_NODE: process.execPath,
+      ELECTRON_RUN_AS_NODE: '1'
+    },
     windowsHide: true
   })
   py.stdout?.on('data', (d) => String(d).split(/\r?\n/).filter(Boolean).forEach(pushLog))
@@ -178,6 +285,13 @@ ipcMain.handle('dialog:openAudio', async () => {
 ipcMain.handle('dialog:openFolder', async () => {
   const r = await dialog.showOpenDialog(win!, { title: 'Escolha uma pasta', properties: ['openDirectory', 'createDirectory'] })
   return r.canceled ? null : r.filePaths[0]
+})
+ipcMain.handle('youtube:login', () => openYoutubeLogin())
+ipcMain.handle('youtube:status', async () => ({ loggedIn: await youtubeLoggedIn(), file: existsSync(cookiesPath()) }))
+ipcMain.handle('youtube:logout', async () => {
+  await ytSession().clearStorageData()
+  rmSync(cookiesPath(), { force: true })
+  return true
 })
 ipcMain.handle('shell:openPath', (_e, p: string) => shell.openPath(p))
 ipcMain.handle('shell:showItem', (_e, p: string) => shell.showItemInFolder(p))

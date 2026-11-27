@@ -12,6 +12,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from clipcraft.downloader import YouTubeLoginRequired
 from clipcraft.live_recorder import LiveRecorder, RecordingConfig
 from clipcraft.pipeline import STAGES, PipelineCancelled, PipelineConfig, is_url, run_pipeline
 from clipcraft.server.events import bus, set_current_job
@@ -56,6 +57,7 @@ class Job:
     progress: float = 0.0  # 0..1 geral
     message: str = "Na fila"
     error: str | None = None
+    error_code: str | None = None  # ex.: "youtube_login" (a interface mostra o botão certo)
     created_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     output_dir: str = ""
@@ -168,10 +170,11 @@ class JobManager:
         bus.publish("log", {"job_id": job_id, "level": level, "line": line})
 
     # ---------- worker ----------
-    def _finish(self, job: Job, status: str, message: str, error: str | None = None) -> None:
+    def _finish(self, job: Job, status: str, message: str, error: str | None = None, code: str | None = None) -> None:
         job.status = status
         job.message = message
         job.error = error
+        job.error_code = code
         job.finished_at = time.time()
         if status == "done":
             job.progress = 1.0
@@ -250,6 +253,8 @@ class JobManager:
             self._finish(job, "done", msg)
         except PipelineCancelled:
             self._finish(job, "cancelled", "Cancelado")
+        except YouTubeLoginRequired as exc:
+            self._finish(job, "error", str(exc), str(exc), code="youtube_login")
         except Exception as exc:
             logger.exception("Job %s falhou", job.id)
             self._finish(job, "error", f"Erro: {exc}", str(exc))

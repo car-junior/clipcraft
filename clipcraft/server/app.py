@@ -160,6 +160,7 @@ def setup_whisper(body: WhisperIn):
 # ---------------- configuracoes ----------------
 class SettingsIn(BaseModel):
     # Tudo opcional: só o que vier é alterado.
+    cookies_browser: str | None = Field(None, pattern=r"^(|chrome|edge|firefox|brave|opera|vivaldi|chromium)$")
     whisper_language: str | None = None
     output_dir: str | None = None
     keep_source_video: bool | None = None
@@ -211,6 +212,34 @@ def test_ai():
         return {"ok": True, "reply": reply, "sees": sees}
     except Exception as exc:
         return {"ok": False, "error": str(exc)[:400]}
+
+
+# ---------------- YouTube ----------------
+@app.get("/api/youtube")
+def youtube_status():
+    from clipcraft.downloader import has_youtube_session, js_runtimes
+
+    return {
+        "session": has_youtube_session(),
+        "browser": load_settings().cookies_browser,
+        "js_runtime": next(iter(js_runtimes())),
+    }
+
+
+@app.post("/api/youtube/test")
+def youtube_test():
+    """Tenta ler as informações de um vídeo público para ver se o YouTube libera."""
+    import yt_dlp
+
+    from clipcraft.downloader import _friendly, auth_options
+
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True, **auth_options()}
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info("https://www.youtube.com/watch?v=jNQXAC9IVRw", download=False)
+        return {"ok": True, "title": info.get("title")}
+    except Exception as exc:
+        return {"ok": False, "error": str(_friendly(exc))[:400]}
 
 
 # ---------------- vozes (narração) ----------------
