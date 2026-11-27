@@ -47,7 +47,7 @@ def extract_frames(
     return frames
 
 
-def frame_to_base64(path: Path, max_size: int = 768) -> str:
+def frame_to_base64(path: Path, max_size: int = 640) -> str:
     """Converte um frame para JPEG base64, redimensionando se necessario."""
     img = Image.open(path)
     img.thumbnail((max_size, max_size))

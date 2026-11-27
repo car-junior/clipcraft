@@ -78,10 +78,10 @@ def analyze_window(
     schema = {
         "type": "object",
         "properties": {
-            "seen": {"type": "string"},
+            "seen": {"type": "string", "maxLength": 160},
             "relevant": {"type": "boolean"},
             "score": {"type": "number"},
-            "reason": {"type": "string"},
+            "reason": {"type": "string", "maxLength": 140},
             "suggested_start": {"type": "number"},
             "suggested_end": {"type": "number"},
         },
@@ -92,12 +92,12 @@ def analyze_window(
     try:
         try:
             response = client.chat.completions.create(
-                model=model, messages=messages, max_tokens=400, temperature=0,
+                model=model, messages=messages, max_tokens=700, temperature=0,
                 response_format={"type": "json_schema", "json_schema": {"name": "analise", "schema": schema}},
             )
         except BadRequestError:
             response = client.chat.completions.create(
-                model=model, messages=messages, max_tokens=400, temperature=0,
+                model=model, messages=messages, max_tokens=700, temperature=0,
                 response_format={"type": "json_object"},
             )
         text = response.choices[0].message.content or ""
@@ -136,9 +136,20 @@ def _parse_json(text: str) -> dict:
         return json.loads(text)
     except json.JSONDecodeError:
         m = re.search(r"\{.*\}", text, flags=re.S)
-        if not m:
-            raise ValueError(f"resposta sem JSON: {text[:120]!r}")
-        return json.loads(m.group(0))
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except json.JSONDecodeError:
+                pass
+        # Resposta cortada no meio: aproveita os campos simples que chegaram completos
+        salvaged: dict = {}
+        for key, val in re.findall(r'"(\w+)"\s*:\s*(true|false|-?\d+(?:\.\d+)?)\s*[,}\n]', text):
+            salvaged[key] = {"true": True, "false": False}.get(val, None) if val in ("true", "false") else float(val)
+        for key, val in re.findall(r'"(\w+)"\s*:\s*"([^"]*)"', text):
+            salvaged.setdefault(key, val)
+        if "relevant" in salvaged or "matches" in text:
+            return salvaged
+        raise ValueError(f"resposta sem JSON: {text[:120]!r}")
 
 
 def _num(v, default: float) -> float:

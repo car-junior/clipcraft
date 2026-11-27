@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -58,6 +59,9 @@ def load_settings() -> Settings:
             s = Settings(**json.loads(p.read_text(encoding="utf-8")))
             if s.vision_model.startswith("gpt-") and not s.base_url:
                 s.vision_model = ""  # sobra da versão com IA na nuvem
+            if re.match(r"^https?://(localhost|127\.0\.0\.1):11434(/v1)?/?$", s.base_url.strip()):
+                s.base_url = ""  # é o próprio Ollama local (sobra da tela antiga de provedores)
+                s.api_key = ""
             return s
         except Exception:
             pass

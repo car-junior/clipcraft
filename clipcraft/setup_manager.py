@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -423,6 +424,10 @@ def resolve_text_model(s=None) -> str:
     installed = {_norm(m["id"]) for m in ollama_models()}
     if s.text_model and _norm(s.text_model) in installed:
         return s.text_model
+    # Modelo de visão grande (8B+) lê conversa tão bem quanto um de texto e evita trocar de
+    # modelo na placa de vídeo a cada etapa. Só os leves cedem lugar a um qwen3 de texto.
+    if s.vision_model and _norm(s.vision_model) in installed and not re.search(r":(1|2|3|4)b|moondream", s.vision_model):
+        return s.vision_model
     for m in TEXT_MODEL_PREFS:
         if _norm(m) in installed:
             return m
