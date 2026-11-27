@@ -355,7 +355,7 @@ def pull_model(model: str, select: bool = True) -> Task:
                               "success": "Concluído"}.get(status, status if not status.startswith("pulling") else "Baixando…")
                     tasks.update(t, None if status != "success" else 1, pretty)
         if model_has_vision(model) is False:
-            t.message = f"{model} foi baixado, mas só entende texto: não serve para analisar vídeo"
+            t.message = f"{model} pronto (modelo de texto: usado para ler conversas)"
             return
         if select:
             s = load_settings()
@@ -413,6 +413,22 @@ def download_whisper(name: str, select: bool = True) -> Task:
 
 
 # ---------------------------------------------------------------- visão geral
+# Modelos de texto preferidos para ler conversas (do melhor para o pior)
+TEXT_MODEL_PREFS = ("qwen3:8b", "qwen3:4b", "qwen3:14b", "gemma3:4b", "qwen3:1.7b")
+
+
+def resolve_text_model(s=None) -> str:
+    """Modelo usado para ler a transcrição. Automático: o melhor qwen3 de texto instalado, senão o de visão."""
+    s = s or load_settings()
+    installed = {_norm(m["id"]) for m in ollama_models()}
+    if s.text_model and _norm(s.text_model) in installed:
+        return s.text_model
+    for m in TEXT_MODEL_PREFS:
+        if _norm(m) in installed:
+            return m
+    return s.vision_model
+
+
 def overview() -> dict:
     s = load_settings()
     ff = ffmpeg_status()
@@ -431,6 +447,7 @@ def overview() -> dict:
         "ollama": ol,
         "whisper": {**wh, "selected": s.whisper_model, "catalog": WHISPER_MODELS},
         "vision": {"selected": s.vision_model, "catalog": VISION_MODELS, "default": DEFAULT_VISION_MODEL},
+        "text": {"selected": s.text_model, "effective": resolve_text_model(s) if ol["running"] else s.text_model},
         "steps": steps,
         "ready": all(steps.values()),
         "running_tasks": [asdict(t) for t in tasks.items.values() if t.status == "running"],
@@ -461,6 +478,10 @@ def install_everything() -> Task:
         elif not s.vision_model:
             s.vision_model = model
             save_settings(s)
+        from clipcraft.finder import ensure_embed_model
+
+        tasks.update(t, None, "Preparando o modelo de busca (640 MB)…")
+        ensure_embed_model(OLLAMA_URL)
         wname = load_settings().whisper_model or "base"
         if wname not in whisper_status()["downloaded"]:
             tasks.update(t, None, f"Baixando Whisper {wname}…")

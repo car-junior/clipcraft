@@ -7,7 +7,7 @@ import re
 import logging
 import os
 
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 
 from clipcraft.frame_extractor import FrameWindow, frame_to_base64
 from clipcraft.template import Template
@@ -67,32 +67,39 @@ def analyze_window(
         text_block = f'\nO que é falado neste trecho: "{window_text[:600]}"\n'
 
     prompt = (
-        f"Você analisa trechos de vídeo para achar momentos para cortes curtos.\n"
-        f'O usuário quer: "{context}".\n'
+        f'O usuário quer cortar do vídeo: "{context}".\n'
         f"Estas {len(selected)} imagens são do trecho entre {window.start:.0f}s e {window.end:.0f}s "
         f"({frames_desc}).{text_block}\n"
-        f"O trecho mostra claramente o que o usuário quer? Seja rigoroso: só diga sim se aparecer de fato.\n"
-        f"Responda SOMENTE com JSON, sem texto antes ou depois:\n"
-        f'{{"relevant": true ou false, "score": nota de 0 a 10, "reason": "frase curta em português", '
-        f'"suggested_start": segundos, "suggested_end": segundos}}'
+        "Primeiro descreva em poucas palavras o que as imagens mostram (seen). Depois decida: as imagens mostram "
+        "CLARAMENTE o que o usuário pediu? Seja rigoroso: na dúvida, relevant=false. Uma conversa comum, "
+        "uma tela parada ou algo só parecido NÃO conta.\n"
+        "score de 0 a 10 (10 = exatamente o pedido). reason com no máximo 15 palavras, em português."
     )
+    schema = {
+        "type": "object",
+        "properties": {
+            "seen": {"type": "string"},
+            "relevant": {"type": "boolean"},
+            "score": {"type": "number"},
+            "reason": {"type": "string"},
+            "suggested_start": {"type": "number"},
+            "suggested_end": {"type": "number"},
+        },
+        "required": ["seen", "relevant", "score", "reason", "suggested_start", "suggested_end"],
+    }
+    messages = [{"role": "user", "content": [{"type": "text", "text": prompt}, *images]}]
 
     try:
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        *images,
-                    ],
-                }
-            ],
-            max_tokens=300,
-            temperature=0.1,
-            response_format={"type": "json_object"},
-        )
+        try:
+            response = client.chat.completions.create(
+                model=model, messages=messages, max_tokens=400, temperature=0,
+                response_format={"type": "json_schema", "json_schema": {"name": "analise", "schema": schema}},
+            )
+        except BadRequestError:
+            response = client.chat.completions.create(
+                model=model, messages=messages, max_tokens=400, temperature=0,
+                response_format={"type": "json_object"},
+            )
         text = response.choices[0].message.content or ""
         data = _parse_json(text)
 

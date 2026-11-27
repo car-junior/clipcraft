@@ -40,6 +40,7 @@ class JobOptions:
     music_volume: float = 0.15
     narration_mode: str = "ai"  # ai | fixed
     narration_text: str = ""
+    search_mode: str = "auto"  # auto | speech | visual | both
 
 
 @dataclass
@@ -228,6 +229,7 @@ class JobManager:
                 template=template,
                 output_dir=Path(job.output_dir),
                 model=settings.vision_model,
+                text_model=setup_manager.resolve_text_model(settings) if not settings.base_url else None,
                 api_key=settings.api_key or "ollama",
                 base_url=settings.base_url or f"{setup_manager.OLLAMA_URL}/v1",
                 whisper_model=settings.whisper_model or template.whisper_model,
@@ -243,6 +245,7 @@ class JobManager:
                 music_volume=float(o.get("music_volume", 0.15)),
                 narration_mode=o.get("narration_mode", "ai"),
                 narration_text=o.get("narration_text", ""),
+                search_mode=o.get("search_mode", "auto"),
                 keep_video=settings.keep_source_video,
                 cancel_event=self._cancel.setdefault(job.id, threading.Event()),
             )

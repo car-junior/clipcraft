@@ -13,6 +13,7 @@ from typing import Callable
 from clipcraft.analyzer import ClipSuggestion, analyze_window, get_client, merge_suggestions, write_narration
 from clipcraft.clip_generator import Music, SecondVideo, make_thumbnail, render_clip
 from clipcraft.downloader import download_video
+from clipcraft.finder import classify_mode, find_in_transcript
 from clipcraft.frame_extractor import FrameWindow, build_windows, extract_frames
 from clipcraft.template import Template
 from clipcraft.utils import ensure_dir, video_duration
@@ -38,6 +39,7 @@ class PipelineConfig:
     output_dir: Path
     second_source: str | None = None  # estilo comparação: vídeo de baixo
     model: str = "qwen3-vl:8b-instruct"
+    text_model: str | None = None  # para ler a conversa (vazio = o mesmo de visão)
     api_key: str | None = None
     base_url: str | None = None
     whisper_model: str = "base"
@@ -52,6 +54,7 @@ class PipelineConfig:
     music_volume: float = 0.15
     narration_mode: str = "ai"  # ai | fixed
     narration_text: str = ""
+    search_mode: str = "auto"  # auto | speech (o que é falado) | visual (o que aparece) | both
     keep_frames: bool = False
     keep_video: bool = True
     cancel_event: threading.Event = field(default_factory=threading.Event)
@@ -130,11 +133,18 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
         sources.append(get_video(cfg.second_source, "o vídeo de baixo", "source2", 0.5, 0.5))
     report("download", 1, "Vídeo(s) pronto(s)")
 
-    # 2. Transcrição (para a IA entender e/ou para a legenda da fala original)
+    # Como procurar: pelo que é falado, pelo que aparece, ou os dois
+    client = get_client(cfg.api_key, cfg.base_url)
+    mode = cfg.search_mode if cfg.search_mode in ("speech", "visual", "both") else classify_mode(client, cfg.text_model or cfg.model, cfg.context)
+    logger.info("Modo de busca: %s", {"speech": "pelo que é falado", "visual": "pelo que aparece na imagem",
+                                      "both": "fala + imagem"}[mode])
+
+    # 2. Transcrição (para achar pela fala, ajudar a IA e/ou para a legenda da fala original)
     narration_on = t.narration.enabled
     audio_idx = 1 if comparison and t.audio_source == "bottom" else 0
     for i, s in enumerate(sources):
-        want = (cfg.use_audio and i == 0) or (t.captions.enabled and not narration_on and i == audio_idx)
+        want = (mode in ("speech", "both") or (cfg.use_audio and i == 0)
+                or (t.captions.enabled and not narration_on and i == audio_idx))
         if not want:
             continue
         report("transcribe", i / len(sources), f"Ouvindo {s.label} (Whisper)…")
@@ -146,20 +156,37 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
             logger.warning("Transcrição de %s falhou, seguindo só com imagens: %s", s.label, exc)
     report("transcribe", 1, "Áudio analisado")
 
-    # 3. Frames
+    # Sem fala para ler? Cai para a busca por imagem.
+    if mode == "speech" and any(s.transcription is None or not s.transcription.segments for s in sources):
+        logger.warning("Não há fala utilizável; procurando pelas imagens.")
+        mode = "visual"
+
+    # 3. Frames (para a busca por imagem e para a narração)
+    need_frames = mode in ("visual", "both") or narration_on
     for i, s in enumerate(sources):
+        if not need_frames:
+            break
         report("frames", i / len(sources), f"Extraindo frames de {s.label}…")
         s.frames = extract_frames(s.video, cfg.output_dir / f"frames{i}", interval_seconds=cfg.interval)
-        s.windows = build_windows(s.frames, cfg.interval, window_seconds=cfg.window, stride_seconds=cfg.stride)
-    report("frames", 1, "Frames prontos")
+        if mode in ("visual", "both"):
+            s.windows = build_windows(s.frames, cfg.interval, window_seconds=cfg.window, stride_seconds=cfg.stride)
+    report("frames", 1, "Frames prontos" if need_frames else "Busca pela fala: frames não são necessários")
 
     # 4. Análise
-    client = get_client(cfg.api_key, cfg.base_url)
     total_windows = sum(len(s.windows) for s in sources) or 1
     done = 0
-    for s in sources:
+    for si, s in enumerate(sources):
         found: list[ClipSuggestion] = []
         errors: list[str] = []
+        if mode in ("speech", "both") and s.transcription is not None:
+            def sp(frac: float, msg: str, si=si) -> None:
+                report("analyze", (si + frac * (0.5 if mode == "both" else 1)) / len(sources), msg)
+
+            for m in find_in_transcript(client, cfg.text_model or cfg.model, s.transcription, cfg.context,
+                                        t.min_clip_duration, t.max_clip_duration, sp):
+                if m.score >= cfg.score_threshold:
+                    found.append(m)
+                    logger.info("Achei na fala de %s: %.0fs–%.0fs nota %.1f — %s", s.label, m.start, m.end, m.score, m.reason)
         for idx, win in enumerate(s.windows, 1):
             done += 1
             report("analyze", (done - 1) / total_windows,
@@ -179,7 +206,7 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
                 logger.info("Achei em %s: %.0fs–%.0fs nota %.1f — %s", s.label, sugg.start, sugg.end, sugg.score, sugg.reason)
         if s.windows and len(errors) == len(s.windows):
             raise RuntimeError(f"A IA não respondeu em nenhum trecho: {errors[0][:300]}")
-        merged = merge_suggestions(found)
+        merged = merge_suggestions(found, gap_seconds=0.5 if mode != "visual" else 2.0)
         for m in merged:
             m.end = min(m.end, m.start + t.max_clip_duration)
         s.moments = sorted(merged, key=lambda m: m.score, reverse=True)

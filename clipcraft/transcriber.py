@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from dataclasses import dataclass
@@ -47,6 +48,24 @@ class Transcription:
         self.segments = segments
         self.language = language
 
+    def to_dict(self) -> dict:
+        return {
+            "language": self.language,
+            "segments": [
+                {"id": s.id, "start": s.start, "end": s.end, "text": s.text,
+                 "words": [[w.text, w.start, w.end] for w in s.words]}
+                for s in self.segments
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Transcription":
+        segs = [
+            TranscriptionSegment(s["id"], s["start"], s["end"], s["text"], [Word(*w) for w in s["words"]])
+            for s in d["segments"]
+        ]
+        return cls(segs, d.get("language", "unknown"))
+
     def text_in_range(self, start: float, end: float) -> str:
         """Concatena o texto falado dentro de um intervalo de tempo."""
         parts = [
@@ -90,14 +109,30 @@ def transcribe(
     if not audio_path.exists():
         raise FileNotFoundError(f"Arquivo nao encontrado: {audio_path}")
 
+    # Cache ao lado do vídeo: repetir um corte do mesmo vídeo não transcreve de novo.
+    cache = audio_path.with_name(f"{audio_path.stem}.{model_size}.{language or 'auto'}.transcript.json")
+    if cache.exists() and cache.stat().st_mtime >= audio_path.stat().st_mtime:
+        try:
+            cached = Transcription.from_dict(json.loads(cache.read_text(encoding="utf-8")))
+            logger.info("Transcrição reaproveitada (%d trechos)", len(cached.segments))
+            return cached
+        except Exception:
+            pass
+
     model = get_model(model_size)
 
     logger.info("Transcrevendo: %s", audio_path)
-    kwargs: dict[str, Any] = {"audio": str(audio_path), "word_timestamps": True}
+    kwargs: dict[str, Any] = {"audio": str(audio_path), "word_timestamps": True,
+                              # menos alucinação/repetição em trechos longos
+                              "condition_on_previous_text": False}
     if language:
         kwargs["language"] = language
-    if device:
-        kwargs["fp16"] = device == "cuda"
+    try:
+        import torch
+
+        kwargs["fp16"] = torch.cuda.is_available() if device is None else device == "cuda"
+    except Exception:
+        kwargs["fp16"] = False
 
     result = model.transcribe(**kwargs)
 
@@ -113,7 +148,12 @@ def transcribe(
     ]
 
     logger.info("Transcricao concluida: %d segmentos", len(segments))
-    return Transcription(segments=segments, language=result.get("language", "unknown"))
+    out = Transcription(segments=segments, language=result.get("language", "unknown"))
+    try:
+        cache.write_text(json.dumps(out.to_dict(), ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return out
 
 
 def align_script(script: str, heard: Transcription, offset: float = 0.0) -> Transcription:

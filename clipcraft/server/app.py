@@ -161,6 +161,7 @@ def setup_whisper(body: WhisperIn):
 class SettingsIn(BaseModel):
     # Tudo opcional: só o que vier é alterado.
     cookies_browser: str | None = Field(None, pattern=r"^(|chrome|edge|firefox|brave|opera|vivaldi|chromium)$")
+    text_model: str | None = Field(None, pattern=r"^[A-Za-z0-9._\-/:]*$")
     whisper_language: str | None = None
     output_dir: str | None = None
     keep_source_video: bool | None = None

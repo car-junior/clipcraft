@@ -101,7 +101,7 @@ export function SettingsPage() {
   const { steps } = setup
   const doneCount = Object.values(steps).filter(Boolean).length
   const installed = new Set(setup.ollama.models.map((m) => m.id))
-  const extraModels = setup.ollama.models.filter((m) => !setup.vision.catalog.some((c) => c.id === m.id))
+  const extraModels = setup.ollama.models.filter((m) => !/embed/.test(m.id) && !setup.vision.catalog.some((c) => c.id === m.id))
 
   const savePref = async (p: Parameters<typeof api.saveSettings>[0]) => {
     try {
@@ -314,6 +314,46 @@ export function SettingsPage() {
                 ))}
               </div>
               <p className="mt-1.5 text-xs text-muted">Só funcionam modelos que entendem imagens (visão). Modelos só de texto não enxergam os frames.</p>
+            </div>
+          )}
+
+          {setup.ollama.running && (
+            <div className="mt-5 rounded-xl border border-line p-4">
+              <div className="text-sm font-semibold">Modelo para ler conversas</div>
+              <p className="mt-0.5 text-xs text-muted">
+                Usado quando a busca é “pelo que é falado” (podcasts, histórias, entrevistas). Modelos de texto leem conversa melhor
+                que um modelo de visão do mesmo tamanho.
+              </p>
+              <Select
+                className="mt-3 max-w-md"
+                value={setup.text.selected}
+                onChange={async (e) => {
+                  try {
+                    await api.saveSettings({ text_model: e.target.value })
+                    await reloadSetup()
+                  } catch (err) {
+                    toast((err as Error).message, 'error')
+                  }
+                }}
+              >
+                <option value="">Automático (agora: {setup.text.effective || 'o modelo de visão'})</option>
+                {setup.ollama.models
+                  .filter((m) => !/embed/.test(m.id))
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id} ({m.size_gb} GB{m.vision ? ', visão' : ', texto'})
+                    </option>
+                  ))}
+              </Select>
+              {!setup.ollama.models.some((m) => /^qwen3:/.test(m.id)) && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+                  Recomendado:
+                  <Button size="sm" icon={<Download className="size-4" />} loading={busy('model:qwen3:4b')} onClick={() => run(() => api.pullModel('qwen3:4b'))}>
+                    Baixar qwen3:4b (2,5 GB)
+                  </Button>
+                </div>
+              )}
+              <TaskLine task={tasks['model:qwen3:4b']} />
             </div>
           )}
 

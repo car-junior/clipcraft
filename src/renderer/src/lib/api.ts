@@ -75,6 +75,7 @@ export interface JobOptions {
   music_volume?: number
   narration_mode?: 'ai' | 'fixed'
   narration_text?: string
+  search_mode?: 'auto' | 'speech' | 'visual' | 'both'
 }
 
 export interface LiveSession {
@@ -172,6 +173,7 @@ export interface Settings {
   output_dir: string
   keep_source_video: boolean
   cookies_browser: string
+  text_model: string
   resolved_output_dir: string
 }
 
@@ -223,6 +225,7 @@ export interface SetupOverview {
   }
   whisper: { downloaded: string[]; selected: string; catalog: WhisperModel[] }
   vision: { selected: string; catalog: VisionModel[]; default: string }
+  text: { selected: string; effective: string }
   steps: Record<StepId, boolean>
   ready: boolean
   running_tasks: SetupTask[]
@@ -284,7 +287,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 export const api = {
   health: () => req<Health>('GET', '/api/health'),
   settings: () => req<Settings>('GET', '/api/settings'),
-  saveSettings: (s: Partial<Pick<Settings, 'whisper_language' | 'output_dir' | 'keep_source_video' | 'cookies_browser'>>) =>
+  saveSettings: (s: Partial<Pick<Settings, 'whisper_language' | 'output_dir' | 'keep_source_video' | 'cookies_browser' | 'text_model'>>) =>
     req<Settings>('PUT', '/api/settings', s),
   setup: () => req<SetupOverview>('GET', '/api/setup'),
   installAll: () => req<SetupTask>('POST', '/api/setup/all'),

@@ -30,6 +30,8 @@ class Settings(BaseModel):
     keep_source_video: bool = True
     # Alternativa ao login no app: ler cookies de um navegador (chrome, edge, firefox…)
     cookies_browser: str = ""
+    # Modelo para ler a conversa (busca pela fala). Vazio = automático (melhor qwen3 de texto instalado)
+    text_model: str = ""
 
     def resolved_output_dir(self) -> Path:
         p = Path(self.output_dir) if self.output_dir else data_dir() / "output"

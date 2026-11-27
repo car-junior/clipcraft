@@ -1,9 +1,16 @@
 import { useEffect, useState, type DragEvent, type ReactNode } from 'react'
-import { ChevronDown, FileVideo, Link2, Mic, Music2, Sparkles, Upload, Wand2, X } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Eye, FileVideo, Link2, MessageSquareText, Mic, Music2, Sparkles, Upload, Wand2, X } from 'lucide-react'
 import { api, bridge, DEFAULT_OPTIONS, frameUrl, type JobOptions } from '../lib/api'
 import { useStore } from '../lib/store'
 import { Button, Card, Field, Input, PageHeader, Slider, TextArea, Toggle, cx } from '../components/ui'
 import { ShortPreview, layoutName } from '../components/TemplatePreview'
+
+const SEARCH_MODES = [
+  ['auto', 'Automático', 'A IA decide pelo seu pedido'],
+  ['speech', 'Pelo que é falado', 'Lê a conversa: histórias, falas, podcasts'],
+  ['visual', 'Pelo que aparece', 'Olha as imagens: batidas, gols, jogadas'],
+  ['both', 'Os dois', 'Fala e imagem (mais lento)']
+] as const
 
 const SUGGESTIONS = ['carros batendo', 'andando de carro pela cidade', 'gols e quase-gols', 'momentos engraçados', 'reações exageradas', 'jogadas incríveis']
 
@@ -92,7 +99,8 @@ function VideoInput({ label, value, onChange }: { label?: string; value: string;
 const okSource = (s: string) => /^https?:\/\/\S+$/.test(s.trim()) || (!!s && !/^https?:/.test(s))
 
 export function NewClipPage() {
-  const { templates, go, toast, setFocusJob, health } = useStore()
+  const { templates, go, toast, setFocusJob, health, setup } = useStore()
+  const [searchMode, setSearchMode] = useState<'auto' | 'speech' | 'visual' | 'both'>('auto')
   const [template, setTemplate] = useState('')
   const [source, setSource] = useState('')
   const [second, setSecond] = useState('')
@@ -129,7 +137,8 @@ export function NewClipPage() {
           music_path: music,
           music_volume: musicVol / 100,
           narration_mode: narrMode,
-          narration_text: narrText.trim()
+          narration_text: narrText.trim(),
+          search_mode: searchMode
         }
       })
       toast('Corte enviado para a fila', 'ok')
@@ -206,7 +215,7 @@ export function NewClipPage() {
             <p className="mt-2 text-xs text-muted">
               {comparison
                 ? 'A IA procura isso nos dois vídeos e coloca os melhores momentos lado a lado (um em cima, outro embaixo).'
-                : 'Seja específico. A IA olha os frames (e o áudio) e só corta o que combinar.'}
+                : 'Descreva o MOMENTO, não o pedido. Bom: “ele conta como aconteceu o acidente e viu o dedo caído”. Fraco: “quero o clipe da parte do dedo”.'}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {SUGGESTIONS.map((s) => (
@@ -215,6 +224,28 @@ export function NewClipPage() {
                   {s}
                 </button>
               ))}
+            </div>
+
+            <div className="mt-5">
+              <div className="mb-2 text-sm font-semibold">Como a IA deve procurar?</div>
+              <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                {SEARCH_MODES.map(([v, l, h]) => (
+                  <button
+                    key={v}
+                    onClick={() => setSearchMode(v)}
+                    className={cx(
+                      'rounded-xl border px-3 py-2.5 text-left text-sm transition',
+                      searchMode === v ? 'border-accent bg-accent/10' : 'border-line hover:border-accent/50'
+                    )}
+                  >
+                    <span className="flex items-center gap-1.5 font-medium">
+                      {v === 'speech' ? <MessageSquareText className="size-4" /> : v === 'visual' ? <Eye className="size-4" /> : <Sparkles className="size-4" />}
+                      {l}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-muted">{h}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           </Step>
 
@@ -342,12 +373,28 @@ export function NewClipPage() {
                 <dd className="min-w-0">{context.trim() || '—'}</dd>
               </div>
               <div className="flex gap-2">
+                <dt className="w-20 shrink-0 text-muted">Busca</dt>
+                <dd>{SEARCH_MODES.find((m) => m[0] === searchMode)?.[1]}</dd>
+              </div>
+              <div className="flex gap-2">
                 <dt className="w-20 shrink-0 text-muted">Shorts</dt>
                 <dd>
                   até {opts.top_k}, nota ≥ {opts.score_threshold}
                 </dd>
               </div>
             </dl>
+            {setup && /:2b|moondream/.test(setup.vision.selected) && (
+              <p className="mt-4 flex gap-2 rounded-lg bg-amber-500/10 p-2.5 text-xs text-amber-200">
+                <AlertTriangle className="size-4 shrink-0" />
+                <span>
+                  Você está usando o modelo leve ({setup.vision.selected}), que erra mais. Para cortes certeiros, baixe o Qwen3-VL 8B em{' '}
+                  <button className="underline" onClick={() => go('settings')}>
+                    Configurar
+                  </button>
+                  .
+                </span>
+              </p>
+            )}
             <Button
               variant="primary"
               size="lg"
