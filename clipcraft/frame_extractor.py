@@ -126,3 +126,31 @@ def dhash(path: Path, size: int = 8) -> int:
 def same_scene(a: list[int], b: list[int], max_bits: int = 6) -> bool:
     """Dois trechos são quase idênticos se cada frame correspondente difere em poucos bits."""
     return len(a) == len(b) and all(bin(x ^ y).count("1") <= max_bits for x, y in zip(a, b))
+
+
+def detect_cuts(video_path: str | Path, threshold: float = 0.3) -> list[float]:
+    """Instantes (s) em que a cena muda (corte de câmera). Usado para cada momento ser um lance só."""
+    import re as _re
+
+    ffmpeg = find_ffmpeg()
+    attempts = [
+        ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-i", str(video_path), "-an",
+         "-vf", f"scale_cuda=320:-2,hwdownload,format=nv12,select='gt(scene,{threshold})',showinfo"],
+        ["-i", str(video_path), "-an", "-vf", f"scale=320:-2,select='gt(scene,{threshold})',showinfo"],
+    ]
+    if _BEST_DECODER is not None and _BEST_DECODER > 0:
+        attempts = attempts[1:]
+    for args in attempts:
+        r = subprocess.run([ffmpeg, "-hide_banner", *args, "-f", "null", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        if r.returncode == 0:
+            raw = sorted({round(float(t), 2) for t in _re.findall(r"pts_time:([\d.]+)", r.stderr)})
+            # Flashes e efeitos de edição geram "cortes" colados: mantém só os que distam >= 1,5s
+            cuts: list[float] = []
+            for c in raw:
+                if not cuts or c - cuts[-1] >= 1.5:
+                    cuts.append(c)
+            logger.info("%d cortes de cena detectados", len(cuts))
+            return cuts
+    logger.warning("Não consegui detectar os cortes de cena; seguindo sem eles.")
+    return []

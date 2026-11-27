@@ -104,6 +104,8 @@ export function NewClipPage() {
   const [template, setTemplate] = useState('')
   const [source, setSource] = useState('')
   const [second, setSecond] = useState('')
+  const [topLabel, setTopLabel] = useState('')
+  const [bottomLabel, setBottomLabel] = useState('')
   const [context, setContext] = useState('')
   const [opts, setOpts] = useState<JobOptions>(DEFAULT_OPTIONS)
   const [music, setMusic] = useState('')
@@ -134,6 +136,8 @@ export function NewClipPage() {
         options: {
           ...opts,
           second_source: comparison ? second.trim() : '',
+          top_label: comparison ? topLabel.trim() : '',
+          bottom_label: comparison ? bottomLabel.trim() : '',
           music_path: music,
           music_volume: musicVol / 100,
           narration_mode: narrMode,
@@ -193,9 +197,17 @@ export function NewClipPage() {
           <Step n={2} title={comparison ? 'Quais vídeos vamos comparar?' : 'De onde vem o vídeo?'} done={sourceOk}>
             {comparison ? (
               <div className="space-y-5">
-                <VideoInput label={`Em cima: ${tpl?.labels.top_text || 'vídeo 1'}`} value={source} onChange={setSource} />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Nome em cima" hint="Aparece na etiqueta do vídeo de cima">
+                    <Input placeholder={tpl?.labels.top_text || 'Vídeo 1'} value={topLabel} onChange={(e) => setTopLabel(e.target.value)} />
+                  </Field>
+                  <Field label="Nome embaixo" hint="Aparece na etiqueta do vídeo de baixo">
+                    <Input placeholder={tpl?.labels.bottom_text || 'Vídeo 2'} value={bottomLabel} onChange={(e) => setBottomLabel(e.target.value)} />
+                  </Field>
+                </div>
+                <VideoInput label={`Em cima: ${topLabel || tpl?.labels.top_text || 'vídeo 1'}`} value={source} onChange={setSource} />
                 <div className="border-t border-line" />
-                <VideoInput label={`Embaixo: ${tpl?.labels.bottom_text || 'vídeo 2'}`} value={second} onChange={setSecond} />
+                <VideoInput label={`Embaixo: ${bottomLabel || tpl?.labels.bottom_text || 'vídeo 2'}`} value={second} onChange={setSecond} />
               </div>
             ) : (
               <VideoInput value={source} onChange={setSource} />

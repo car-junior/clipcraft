@@ -41,6 +41,8 @@ class JobOptions:
     narration_mode: str = "ai"  # ai | fixed
     narration_text: str = ""
     search_mode: str = "auto"  # auto | speech | visual | both
+    top_label: str = ""
+    bottom_label: str = ""
 
 
 @dataclass
@@ -246,6 +248,8 @@ class JobManager:
                 narration_mode=o.get("narration_mode", "ai"),
                 narration_text=o.get("narration_text", ""),
                 search_mode=o.get("search_mode", "auto"),
+                top_label=o.get("top_label", ""),
+                bottom_label=o.get("bottom_label", ""),
                 keep_video=settings.keep_source_video,
                 cancel_event=self._cancel.setdefault(job.id, threading.Event()),
             )

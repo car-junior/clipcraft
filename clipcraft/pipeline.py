@@ -14,8 +14,8 @@ from clipcraft.analyzer import (GRID_FRAMES, ClipSuggestion, analyze_window, des
                                 merge_suggestions, write_narration)
 from clipcraft.clip_generator import Music, SecondVideo, make_thumbnail, render_clip
 from clipcraft.downloader import download_video
-from clipcraft.finder import classify_mode, find_in_transcript
-from clipcraft.frame_extractor import FrameWindow, build_windows, dhash, extract_frames, same_scene
+from clipcraft.finder import find_in_transcript, pair_by_similarity, understand_request
+from clipcraft.frame_extractor import FrameWindow, build_windows, detect_cuts, dhash, extract_frames, same_scene
 from clipcraft.template import Template
 from clipcraft.utils import ensure_dir, video_duration
 
@@ -55,6 +55,8 @@ class PipelineConfig:
     music_volume: float = 0.15
     narration_mode: str = "ai"  # ai | fixed
     narration_text: str = ""
+    top_label: str = ""  # comparação: nomes dos vídeos neste corte (vazio = os do template)
+    bottom_label: str = ""
     search_mode: str = "auto"  # auto | speech (o que é falado) | visual (o que aparece) | both
     keep_frames: bool = False
     keep_video: bool = True
@@ -91,6 +93,7 @@ class _Source:
     windows: list[FrameWindow] = field(default_factory=list)
     transcription: object | None = None
     moments: list[ClipSuggestion] = field(default_factory=list)
+    cuts: list[float] = field(default_factory=list)
 
 
 def is_url(source: str) -> bool:
@@ -99,6 +102,10 @@ def is_url(source: str) -> bool:
 
 def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> PipelineResult:
     cfg, t = config, config.template
+    if cfg.top_label.strip() or cfg.bottom_label.strip():
+        t = t.model_copy(deep=True)
+        t.labels.top_text = cfg.top_label.strip() or t.labels.top_text
+        t.labels.bottom_text = cfg.bottom_label.strip() or t.labels.bottom_text
 
     def report(stage: str, frac: float, msg: str) -> None:
         if cfg.cancel_event.is_set():
@@ -136,7 +143,10 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
 
     # Como procurar: pelo que é falado, pelo que aparece, ou os dois
     client = get_client(cfg.api_key, cfg.base_url)
-    mode = cfg.search_mode if cfg.search_mode in ("speech", "visual", "both") else classify_mode(client, cfg.text_model or cfg.model, cfg.context)
+    # Traduz o pedido (que pode ser uma instrução, ex.: "pegue os 2 melhores dribles e compare") no que
+    # deve APARECER e no que deve ser FALADO em cada vídeo.
+    req = understand_request(client, cfg.text_model or cfg.model, cfg.context, comparison)
+    mode = cfg.search_mode if cfg.search_mode in ("speech", "visual", "both") else req.mode
     logger.info("Modo de busca: %s", {"speech": "pelo que é falado", "visual": "pelo que aparece na imagem",
                                       "both": "fala + imagem"}[mode])
 
@@ -173,19 +183,21 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
             # Uma pergunta por grade de 4 frames, sem sobreposição (ver analyzer.make_grid)
             span = GRID_FRAMES * cfg.interval
             s.windows = build_windows(s.frames, cfg.interval, window_seconds=span, stride_seconds=span)
+            s.cuts = detect_cuts(s.video)
     report("frames", 1, "Frames prontos" if need_frames else "Busca pela fala: frames não são necessários")
 
     # 4. Análise
     total_windows = sum(len(s.windows) for s in sources) or 1
     done = 0
     for si, s in enumerate(sources):
-        found: list[ClipSuggestion] = []
+        found: list[ClipSuggestion] = []  # achados pela fala
+        vis_found: list[ClipSuggestion] = []  # achados pela imagem
         errors: list[str] = []
         if mode in ("speech", "both") and s.transcription is not None:
             def sp(frac: float, msg: str, si=si) -> None:
                 report("analyze", (si + frac * (0.5 if mode == "both" else 1)) / len(sources), msg)
 
-            for m in find_in_transcript(client, cfg.text_model or cfg.model, s.transcription, cfg.context,
+            for m in find_in_transcript(client, cfg.text_model or cfg.model, s.transcription, req.speech,
                                         t.min_clip_duration, t.max_clip_duration, sp):
                 if m.score >= cfg.score_threshold:
                     found.append(m)
@@ -203,7 +215,7 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
                 continue
             text = s.transcription.text_in_range(win.start, win.end) if s.transcription else ""
             try:
-                sugg = analyze_window(client=client, model=cfg.model, window=win, context=cfg.context,
+                sugg = analyze_window(client=client, model=cfg.model, window=win, context=req.visual,
                                       duration_hint=s.duration, template=t, window_text=text)
             except Exception as exc:
                 errors.append(str(exc))
@@ -212,7 +224,7 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
                     raise RuntimeError(f"A IA não está respondendo: {errors[0][:300]}")
                 continue
             if sugg and sugg.score >= cfg.score_threshold:
-                found.append(sugg)
+                vis_found.append(sugg)
                 logger.info("Achei em %s: %.0fs–%.0fs nota %.1f — %s", s.label, sugg.start, sugg.end, sugg.score, sugg.reason)
             elif sugg is None or sugg.score < 3:
                 rejected.append(sig)
@@ -220,7 +232,11 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
             logger.info("%d trecho(s) de %s pulados por serem iguais a outros já descartados", skipped, s.label)
         if s.windows and len(errors) == len(s.windows) - skipped:
             raise RuntimeError(f"A IA não respondeu em nenhum trecho: {errors[0][:300]}")
-        merged = merge_suggestions(found, gap_seconds=0.5 if mode != "visual" else 2.0)
+        merged = merge_suggestions(found, gap_seconds=0.5)
+        if s.cuts:  # imagem: cada momento = um lance (uma cena entre dois cortes)
+            merged += _snap_to_shots(vis_found, s.cuts, s.duration, t.min_clip_duration, min(t.max_clip_duration, 20.0))
+        else:
+            merged += merge_suggestions(vis_found, gap_seconds=2.0)
         for m in merged:
             m.end = min(m.end, m.start + t.max_clip_duration)
         s.moments = sorted(merged, key=lambda m: m.score, reverse=True)
@@ -228,10 +244,23 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
     # Seleção
     pairs: list[tuple[ClipSuggestion, ClipSuggestion | None]]
     if comparison:
-        a, b = sources[0].moments[: cfg.top_k], sources[1].moments[: cfg.top_k]
-        pairs = list(zip(a, b))
-        if not pairs and (a or b):
-            raise RuntimeError("A IA achou o momento em só um dos vídeos. Tente descrever de um jeito mais geral.")
+        # Pareia pelo que cada momento mostra (ex.: elástico com elástico), não só pela nota.
+        a, b = sources[0].moments[: max(6, cfg.top_k)], sources[1].moments[: max(6, cfg.top_k)]
+        if not a or not b:
+            raise RuntimeError("A IA achou o momento em só um dos vídeos. Tente descrever de um jeito mais geral."
+                               if (a or b) else "Nenhum trecho combinou nos dois vídeos.")
+        report("analyze", 0.97, "Descrevendo os momentos para comparar os parecidos…")
+        for mm, src in [(m, sources[0]) for m in a] + [(m, sources[1]) for m in b]:
+            if not mm.reason.strip(" ;") and src.frames:
+                mm.reason = describe_moment(client, cfg.model, _frames_between(src, mm.start, mm.end, cfg.interval, 4),
+                                            req.visual)
+        matched = pair_by_similarity(client, [m.reason for m in a], [m.reason for m in b])
+        # Os mais parecidos primeiro; desempata pela nota dos dois
+        matched.sort(key=lambda p: (round(p[2], 2), a[p[0]].score + b[p[1]].score), reverse=True)
+        pairs = [(a[i], b[j]) for i, j, _ in matched[: cfg.top_k]]
+        for i, j, sim in matched[: cfg.top_k]:
+            logger.info("Par: %.0fs (%s) × %.0fs (%s) — semelhança %.2f", a[i].start, a[i].reason[:60],
+                        b[j].start, b[j].reason[:60], sim)
     else:
         pairs = [(m, None) for m in sorted(sources[0].moments[: cfg.top_k], key=lambda m: m.start)]
     # Motivo por extenso só para os escolhidos (na varredura a IA responde só sim/não e nota)
@@ -239,7 +268,7 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
         for mm, src in ((m, sources[0]), (mb, sources[-1])):
             if mm is not None and not mm.reason.strip(" ;") and src.frames:
                 mm.reason = describe_moment(client, cfg.model, _frames_between(src, mm.start, mm.end, cfg.interval, 4),
-                                            cfg.context)
+                                            req.visual)
     report("analyze", 1, f"{len(pairs)} momento(s) escolhido(s)")
 
     # 5. Narração + render
@@ -306,6 +335,36 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
                 s.video.unlink(missing_ok=True)
 
     return PipelineResult(video_path=main.video, clips=clips)
+
+
+def _snap_to_shots(sugs: list[ClipSuggestion], cuts: list[float], duration: float,
+                   min_d: float, max_d: float) -> list[ClipSuggestion]:
+    """Agrupa os achados por cena (entre cortes de câmera) e transforma cada cena num momento."""
+    import bisect
+
+    if not sugs:
+        return []
+    bounds = [0.0] + [c for c in cuts if 0.5 < c < duration - 0.5] + [duration]
+    groups: dict[int, list[ClipSuggestion]] = {}
+    for sg in sugs:
+        center = (sg.start + sg.end) / 2
+        k = min(max(bisect.bisect_right(bounds, center) - 1, 0), len(bounds) - 2)
+        groups.setdefault(k, []).append(sg)
+    out = []
+    for k, g in groups.items():
+        s0, s1 = bounds[k] + (0.05 if k else 0.0), bounds[k + 1]
+        best = max(g, key=lambda x: x.score)
+        if s1 - s0 <= max_d:
+            start, end = s0, s1
+        else:  # cena longa: só em volta do que a IA apontou
+            start = max(s0, min(x.start for x in g) - 1.0)
+            end = min(s1, max(x.end for x in g) + 1.0)
+            end = min(end, start + max_d)
+        if end - start < min_d:
+            end = min(duration, start + min_d)
+        out.append(ClipSuggestion(start=start, end=end, score=best.score, reason=""))
+    logger.info("%d achado(s) viraram %d lance(s) (um por cena)", len(sugs), len(out))
+    return out
 
 
 def _frames_between(s: _Source, start: float, end: float, interval: float, n: int = 3) -> list[Path]:

@@ -185,8 +185,9 @@ def describe_moment(client: OpenAI, model: str, frames: list, context: str) -> s
     try:
         data = _vision_json(
             client, model,
-            f'O usuário pediu: "{context}". Em no máximo 15 palavras, em português, diga o que esta grade '
-            "de momentos do vídeo mostra que combina com o pedido.",
+            f'Esta grade mostra momentos seguidos de um vídeo, relacionados a: "{context}". Em no máximo 15 '
+            "palavras, em português, descreva de forma ESPECÍFICA o que acontece (ex.: o tipo exato da jogada, "
+            "do movimento ou da ação), sem repetir o pedido.",
             [make_grid(frames)],
             {"type": "object", "properties": {"reason": {"type": "string", "maxLength": 140}}, "required": ["reason"]},
             max_tokens=80,

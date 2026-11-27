@@ -106,7 +106,8 @@ SPEECH_HINTS = ("fala", "falando", "diz", "dizendo", "conta", "contando", "expli
                 "menciona", "cita", "discute", "debate", "revela", "says", "talks", "explains")
 VISUAL_HINTS = ("aparece", "mostra", "batida", "batendo", "bate", "explode", "explosão", "gol", "cai", "caindo",
                 "pulo", "pula", "jogada", "drift", "voando", "andando", "correndo", "luta", "kill", "crash",
-                "dança", "dancando", "dançando", "acidente de carro", "capota")
+                "dança", "dancando", "dançando", "acidente de carro", "capota", "drible", "dribla", "finta",
+                "chapéu", "caneta", "lance", "golaço", "defesa", "manobra", "combo", "clutch")
 
 
 def classify_mode(client: OpenAI | None, model: str, context: str) -> str:
@@ -135,6 +136,62 @@ def classify_mode(client: OpenAI | None, model: str, context: str) -> str:
     except Exception as exc:
         logger.warning("Não consegui classificar o pedido (%s); usando fala + imagem.", exc)
         return "both"
+
+
+class Request:
+    """O pedido do usuário traduzido para o que procurar em CADA vídeo."""
+
+    def __init__(self, mode: str, visual: str, speech: str):
+        self.mode, self.visual, self.speech = mode, visual, speech
+
+
+def understand_request(client: OpenAI | None, model: str, context: str, comparison: bool = False) -> Request:
+    """Transforma instruções ("pegue os 2 melhores dribles de cada e compare") em alvos concretos:
+    o que deve APARECER nas imagens e o que deve ser FALADO, e qual dos dois importa."""
+    fallback = Request(classify_mode(None, model, context), context, context)
+    if client is None:
+        return fallback
+    extra = (" São DOIS vídeos diferentes (um em cima, outro embaixo); a busca é feita em cada vídeo "
+             "separadamente e depois os momentos são colocados lado a lado.") if comparison else ""
+    try:
+        data = _chat_json(
+            client, model,
+            f'Um app procura momentos em vídeos para cortar Shorts.{extra}\nPedido do usuário: "{context}"\n\n'
+            "Traduza o pedido para a busca:\n"
+            "- visual: o que deve APARECER nas imagens de UM vídeo, em poucas palavras concretas, sem instruções "
+            "(ex.: 'jogador driblando um adversário com a bola', 'carro batendo em outro carro'). Vazio se não "
+            "depender da imagem.\n"
+            "- speech: o que deve ser FALADO nesse momento, em poucas palavras (ex.: 'ele conta como perdeu o "
+            "dedo'). Vazio se não depender da fala.\n"
+            "- mode: 'visual' se o momento se reconhece pela imagem (lances, jogadas, batidas, gameplay); "
+            "'speech' se pelo que é dito (histórias, falas, podcast); 'both' é raro: só se o pedido citar "
+            "explicitamente algo dito E algo que aparece.",
+            {"type": "object", "properties": {
+                "mode": {"type": "string", "enum": ["speech", "visual", "both"]},
+                "visual": {"type": "string", "maxLength": 160},
+                "speech": {"type": "string", "maxLength": 160}},
+             "required": ["mode", "visual", "speech"]},
+            max_tokens=200,
+        )
+    except Exception as exc:
+        logger.warning("Não consegui interpretar o pedido (%s); usando o texto original.", exc)
+        return fallback
+    mode = str(data.get("mode", "")).strip()
+    if mode not in ("speech", "visual", "both"):
+        mode = fallback.mode
+    visual = str(data.get("visual", "")).strip() or context
+    speech = str(data.get("speech", "")).strip() or context
+    if mode == "both" and not str(data.get("speech", "")).strip():
+        mode = "visual"
+    # "Fala + imagem" é caro (transcreve tudo). Se o alvo é claramente de ação e nada no pedido
+    # fala de conversa, fica só a imagem.
+    if mode == "both" and classify_mode(None, model, f"{context} {visual}") == "visual":
+        mode = "visual"
+    if mode == "both" and not str(data.get("visual", "")).strip():
+        mode = "speech"
+    logger.info("Pedido interpretado: busca %s · imagem: “%s” · fala: “%s”",
+                {"speech": "pela fala", "visual": "pela imagem", "both": "fala + imagem"}[mode], visual, speech)
+    return Request(mode, visual, speech)
 
 
 # ------------------------------------------------------------------ busca na fala
@@ -493,3 +550,43 @@ def _refine(client: OpenAI, model: str, context: str, segs, s_i: int, e_i: int, 
         logger.info("Ajustado: %s–%s → %s–%s", _fmt(segs[s_i].start), _fmt(segs[e_i].end),
                     _fmt(segs[ns].start), _fmt(segs[ne].end))
     return ns, ne
+
+
+def embed_texts(client: OpenAI, texts: list[str]) -> list[list[float]] | None:
+    """Vetores normalizados (modelo de busca do Ollama) ou None se não der."""
+    import math
+
+    import requests
+
+    root = _ollama_root(client)
+    if not root or not texts or not ensure_embed_model(root):
+        return None
+    try:
+        r = requests.post(f"{root}/api/embed", json={"model": EMBED_MODEL, "input": texts}, timeout=120)
+        r.raise_for_status()
+        out = []
+        for v in r.json()["embeddings"]:
+            n = math.sqrt(sum(x * x for x in v)) or 1.0
+            out.append([x / n for x in v])
+        return out
+    except Exception as exc:
+        logger.warning("Não consegui comparar descrições (%s)", exc)
+        return None
+
+
+def pair_by_similarity(client: OpenAI, a_desc: list[str], b_desc: list[str]) -> list[tuple[int, int, float]]:
+    """Junta momentos do vídeo A com os mais parecidos do vídeo B (pelas descrições).
+    Retorna pares (i, j, similaridade), do mais parecido para o menos, sem repetir momentos."""
+    vecs = embed_texts(client, a_desc + b_desc)
+    if vecs is None:
+        return [(i, i, 0.0) for i in range(min(len(a_desc), len(b_desc)))]
+    va, vb = vecs[: len(a_desc)], vecs[len(a_desc):]
+    sims = sorted(((sum(x * y for x, y in zip(va[i], vb[j])), i, j) for i in range(len(va)) for j in range(len(vb))),
+                  reverse=True)
+    used_a, used_b, pairs = set(), set(), []
+    for sim, i, j in sims:
+        if i not in used_a and j not in used_b:
+            used_a.add(i)
+            used_b.add(j)
+            pairs.append((i, j, sim))
+    return pairs

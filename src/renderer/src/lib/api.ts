@@ -76,6 +76,8 @@ export interface JobOptions {
   narration_mode?: 'ai' | 'fixed'
   narration_text?: string
   search_mode?: 'auto' | 'speech' | 'visual' | 'both'
+  top_label?: string
+  bottom_label?: string
 }
 
 export interface LiveSession {
