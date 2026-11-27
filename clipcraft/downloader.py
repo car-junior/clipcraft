@@ -17,6 +17,7 @@ def download_video(
     output_dir: Path,
     filename: str | None = None,
     quality: str = "bestvideo[height<=1080]+bestaudio/best",
+    progress_hook=None,
 ) -> Path:
     """Baixa um video/live para output_dir. Retorna o caminho do arquivo."""
     ensure_dir(output_dir)
@@ -33,9 +34,13 @@ def download_video(
                 "preferedformat": "mp4",
             }
         ],
-        "quiet": False,
-        "no_warnings": False,
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "restrictfilenames": True,
     }
+    if progress_hook:
+        ydl_opts["progress_hooks"] = [progress_hook]
 
     logger.info("Baixando: %s", url)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:

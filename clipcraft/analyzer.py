@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any
 
 from openai import OpenAI
 
@@ -29,10 +28,10 @@ class ClipSuggestion:
         self.reason = reason
 
 
-def get_client() -> OpenAI:
+def get_client(api_key: str | None = None, base_url: str | None = None) -> OpenAI:
     return OpenAI(
-        api_key=os.getenv("OPENAI_API_KEY"),
-        base_url=os.getenv("OPENAI_BASE_URL") or None,
+        api_key=api_key or os.getenv("OPENAI_API_KEY") or "sem-chave",
+        base_url=base_url or os.getenv("OPENAI_BASE_URL") or None,
     )
 
 
@@ -43,9 +42,9 @@ def analyze_window(
     context: str,
     duration_hint: float,
     template: Template,
+    window_text: str = "",
 ) -> ClipSuggestion | None:
-    """Analisa uma janela de frames e retorna uma sugestao de clipe."""
-    # Limita a quantidade de frames enviados por janela
+    """Analisa uma janela de frames (e texto opcional) e retorna sugestao de clipe."""
     selected = window.frames[:: max(1, len(window.frames) // 3)][:3]
     images = [
         {
@@ -58,13 +57,19 @@ def analyze_window(
         for f in selected
     ]
 
+    text_block = ""
+    if window_text:
+        text_block = f"\nTranscricao do audio nesta janela: \"{window_text}\"\n"
+
     prompt = (
         f"Voce esta assistindo a um video. O usuario quer extrair clipes curtos sobre: '{context}'.\n"
-        f"Analise os frames desta janela de tempo (aproximadamente {window.start:.1f}s a {window.end:.1f}s).\n"
+        f"Analise os frames desta janela de tempo (aproximadamente {window.start:.1f}s a {window.end:.1f}s)."
+        f"{text_block}"
         f"Responda APENAS com um JSON no formato:\n"
         f'{{"relevant": true/false, "score": 0-10, "reason": "breve descricao", '
         f'"suggested_start": float, "suggested_end": float}}\n'
-        f"Use o contexto do usuario para decidir. Se nao for relevante, retorne relevant=false."
+        f"Use o contexto do usuario para decidir, combinando imagem e audio quando disponivel. "
+        f"Se nao for relevante, retorne relevant=false."
     )
 
     try:
@@ -79,7 +84,7 @@ def analyze_window(
                     ],
                 }
             ],
-            max_tokens=300,
+            max_tokens=400,
         )
         text = response.choices[0].message.content or ""
         text = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
@@ -90,7 +95,6 @@ def analyze_window(
 
         start = max(0.0, float(data.get("suggested_start", window.start)))
         end = min(duration_hint, float(data.get("suggested_end", window.end)))
-        # Respeita limites do template
         if end - start < template.min_clip_duration:
             end = min(duration_hint, start + template.min_clip_duration)
         if end - start > template.max_clip_duration:

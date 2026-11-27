@@ -10,12 +10,9 @@ import click
 from dotenv import load_dotenv
 
 from clipcraft import __version__
-from clipcraft.analyzer import ClipSuggestion, analyze_window, get_client, merge_suggestions
-from clipcraft.clip_generator import render_clip
-from clipcraft.downloader import download_video
-from clipcraft.frame_extractor import build_windows, extract_frames
-from clipcraft.template import Template, load_template
-from clipcraft.utils import ensure_dir, setup_logging, video_duration
+from clipcraft.pipeline import PipelineConfig, run_pipeline
+from clipcraft.template import Template, load_template, save_template
+from clipcraft.utils import ensure_dir, setup_logging
 
 load_dotenv()
 logger = logging.getLogger("clipcraft")
@@ -87,6 +84,18 @@ def main() -> None:
     help="Modelo de visao usado para analisar frames.",
 )
 @click.option(
+    "--whisper-model",
+    default=lambda: os.getenv("WHISPER_MODEL", "base"),
+    show_default=True,
+    help="Modelo Whisper para legendas/transcricao.",
+)
+@click.option(
+    "--whisper-language",
+    default=lambda: os.getenv("WHISPER_LANGUAGE") or None,
+    show_default=True,
+    help="Idioma do audio (ex: pt, en). Deixe em branco para auto.",
+)
+@click.option(
     "--keep-frames",
     is_flag=True,
     help="Mantem os frames extraidos apos a geracao.",
@@ -102,72 +111,33 @@ def clip(
     top_k: int,
     score_threshold: float,
     model: str,
+    whisper_model: str,
+    whisper_language: str | None,
     keep_frames: bool,
 ) -> None:
     """Baixa/analisa um video e gera clipes com base no contexto e template."""
-    out_root = Path(output_dir)
-    ensure_dir(out_root)
-
     tmpl = load_template(template)
-    client = get_client()
+    config = PipelineConfig(
+        source=source,
+        context=context,
+        template=tmpl,
+        output_dir=Path(output_dir),
+        model=model,
+        whisper_model=whisper_model,
+        whisper_language=whisper_language,
+        interval=interval,
+        window=window,
+        stride=stride,
+        top_k=top_k,
+        score_threshold=score_threshold,
+        keep_frames=keep_frames,
+    )
 
-    # 1. Obter video
-    if source.startswith("http://") or source.startswith("https://"):
-        work_dir = out_root / "downloads"
-        video_path = download_video(source, work_dir)
-    else:
-        video_path = Path(source)
-        if not video_path.exists():
-            raise click.ClickException(f"Arquivo nao encontrado: {video_path}")
+    def progress(stage: str, frac: float, msg: str) -> None:
+        logger.info("[%s %3.0f%%] %s", stage, frac * 100, msg)
 
-    duration = video_duration(video_path)
-
-    # 2. Extrair frames
-    frames_dir = out_root / "frames"
-    frames = extract_frames(video_path, frames_dir, interval_seconds=interval)
-
-    # 3. Montar janelas
-    windows = build_windows(frames, interval, window_seconds=window, stride_seconds=stride)
-
-    # 4. Analisar cada janela
-    suggestions: list[ClipSuggestion] = []
-    for idx, win in enumerate(windows, 1):
-        logger.info("Analisando janela %d/%d (%.1fs - %.1fs)", idx, len(windows), win.start, win.end)
-        suggestion = analyze_window(
-            client=client,
-            model=model,
-            window=win,
-            context=context,
-            duration_hint=duration,
-            template=tmpl,
-        )
-        if suggestion and suggestion.score >= score_threshold:
-            suggestions.append(suggestion)
-
-    if not suggestions:
-        logger.warning("Nenhum momento relevante encontrado para: %s", context)
-        return
-
-    # 5. Mesclar e ranquear
-    merged = merge_suggestions(suggestions)
-    merged.sort(key=lambda s: s.score, reverse=True)
-    selected = merged[:top_k]
-
-    logger.info("%d clipes selecionados para renderizacao", len(selected))
-
-    # 6. Renderizar clipes
-    clips_dir = out_root / "clips"
-    ensure_dir(clips_dir)
-    for idx, sugg in enumerate(selected, 1):
-        output_path = clips_dir / f"clip_{idx:02d}_{sugg.start:.0f}-{sugg.end:.0f}.mp4"
-        render_clip(video_path, output_path, sugg.start, sugg.end, tmpl)
-
-    logger.info("Pronto! Clipes salvos em: %s", clips_dir)
-
-    if not keep_frames:
-        import shutil
-
-        shutil.rmtree(frames_dir, ignore_errors=True)
+    result = run_pipeline(config, progress)
+    logger.info("Pronto! %d clipes salvos em: %s", len(result.clips), config.output_dir / "clips")
 
 
 @main.command()
@@ -178,7 +148,12 @@ def clip(
     default="9:16",
     show_default=True,
 )
-def init_template(name: str, format: str) -> None:
+@click.option(
+    "--captions/--no-captions",
+    default=False,
+    help="Ativa legendas sincronizadas no template.",
+)
+def init_template(name: str, format: str, captions: bool) -> None:
     """Cria um template de exemplo na pasta templates/."""
     mapping = {
         "9:16": (1080, 1920),
@@ -190,10 +165,11 @@ def init_template(name: str, format: str) -> None:
         name=name,
         description=f"Template {format} gerado automaticamente",
         output={"width": width, "height": height},
+        captions={"enabled": captions, "mode": "word"},
     )
     path = Path("templates") / f"{name}.json"
     ensure_dir(path.parent)
-    path.write_text(template.model_dump_json(indent=2), encoding="utf-8")
+    save_template(template, path)
     logger.info("Template criado: %s", path)
 
 

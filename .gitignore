@@ -1,17 +1,39 @@
+# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
-.env
 .venv/
 venv/
-output/
+
+# Node / Electron
+node_modules/
+out/
+dist/
+*.log
+
+# Segredos e configuração local
+.env
+.env.*
+!.env.example
+
+# Dados do app (vídeos, clipes, settings com a chave da IA)
 data/
+output/
+
+# Mídia gerada
 *.mp4
 *.mkv
 *.mov
 *.webm
 *.jpg
 *.png
+*.ass
 !templates/*.png
 !templates/*.jpg
+!build/**/*.png
+
+# Sistema
 .DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json

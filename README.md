@@ -1,171 +1,124 @@
 # ClipCraft
 
-Versao simplificada e focada do conceito do [PeakCut](https://github.com/haziqahmedqasmi/peakcut): baixe videos/lives, diga o contexto do que voce quer extrair e deixe a IA encontrar os melhores momentos, aplicando um template de video com ffmpeg.
+App de desktop para tirar **cortes de vídeos e lives a partir de um contexto que você escreve**, como "carros batendo", "gols" ou "reações exageradas". A IA de visão olha os frames (e o áudio transcrito), escolhe os trechos que combinam e o **ffmpeg** renderiza cada clipe seguindo o **template** que você definiu: formato, enquadramento, legendas e textos fixos.
 
-## O que faz
+Inspirado no [PeakCut](https://github.com/haziqahmedqasmi/peakcut), mas mais simples e com dois focos: **você define o que procurar** e **você define como o vídeo sai**.
 
-- **Download de lives/videos** via `yt-dlp` (YouTube, Twitch, Kick, etc.).
-- **Extracao de frames** a intervalos regulares usando `ffmpeg`.
-- **Analise de contexto** com modelo de visao: voce diz o que quer (ex: "carros batendo", "gol de bicycle", "reacao de susto") e a IA analisa os frames para encontrar os trechos relevantes.
-- **Corte inteligente**: une janelas proximas e gera clipes com inicio/fim ajustados.
-- **Templates de video**: defina formato (9:16, 1:1...), overlays, legendas, filtros extras e mais.
-- **Renderizacao com ffmpeg**: saida pronta para Shorts, Reels, TikTok, etc.
+## O que ele faz
+
+- **Novo corte em 3 passos:** link (YouTube, Twitch VOD, Kick…) ou arquivo do PC (dá para arrastar), o que procurar e o template.
+- **Fila ao vivo:** cada job mostra as etapas (vídeo → áudio → frames → IA → render), o progresso e os registros.
+- **Galeria de clipes:** miniatura, nota de 0 a 10, o motivo que a IA deu, player e "mostrar na pasta".
+- **Lives:** grava uma live em blocos de N minutos; cada bloco fechado vira um corte automático enquanto a live continua.
+- **Editor de templates com pré-visualização:** 9:16, 4:5, 1:1 e 16:9; preencher a tela ou mostrar tudo; legendas palavra por palavra com destaque; @ do canal; filtros ffmpeg extras.
+- **Ajustes:** qualquer IA compatível com a API da OpenAI que aceite imagens (OpenAI, OpenRouter, Gemini, Groq, Ollama local), com botão de teste da chave; modelo do Whisper; pasta de saída.
+- **Interface responsiva:** barra lateral completa em tela grande, só ícones em tela média e navegação inferior em janela estreita.
 
 ## Requisitos
 
-- Python 3.10+
-- ffmpeg e ffprobe instalados e no PATH
-- Chave de API de um servico compativel com OpenAI (OpenAI, OpenRouter, Groq, etc.)
+| O quê | Como instalar (Windows) |
+| --- | --- |
+| Node.js 20+ | `winget install OpenJS.NodeJS.LTS` |
+| Python 3.10+ | `winget install Python.Python.3.12` |
+| ffmpeg / ffprobe no PATH | `winget install Gyan.FFmpeg` |
+| Chave de uma IA de visão | OpenAI, OpenRouter, Gemini… (ou Ollama local, sem chave) |
 
-Instalacao no Windows:
+## Primeira instalação
 
 ```powershell
-winget install Gyan.FFmpeg
-```
+git clone <este repositório> C:\clipcraft
+cd C:\clipcraft
 
-No Mac:
-
-```bash
-brew install ffmpeg
-```
-
-No Linux:
-
-```bash
-sudo apt install ffmpeg
-```
-
-## Instalacao
-
-```bash
-cd E:\autocreatedark
+# Motor Python (o Electron usa este .venv automaticamente)
 python -m venv .venv
-.venv\Scripts\activate  # Windows
-# source .venv/bin/activate  # Mac/Linux
-pip install -r requirements.txt
+.venv\Scripts\pip install -r requirements.txt
+
+# Interface
+npm install
 ```
 
-Copie `.env.example` para `.env` e coloque sua chave:
+## Rodar
 
-```bash
-cp .env.example .env
+```powershell
+npm run dev
 ```
 
-Edite `.env`:
+Isso abre a janela do app, que **inicia o backend Python sozinho**. Na primeira vez, vá em **Ajustes**, escolha o serviço de IA, cole a chave e clique em **Salvar e testar**.
 
-```env
-OPENAI_API_KEY=sua-chave-aqui
-VISION_MODEL=gpt-4o-mini
-```
+Outros comandos:
 
-Para usar outro provedor compativel com OpenAI (OpenRouter, Groq, etc.):
+| Comando | Para quê |
+| --- | --- |
+| `npm run build` | Gera a versão de produção em `out/` |
+| `npm start` | Abre a versão de produção já gerada |
+| `npm run typecheck` | Checa os tipos TypeScript |
+| `npm run dist` | Gera o instalador Windows em `dist/` (ainda precisa de Python instalado na máquina) |
+| `.venv\Scripts\python tests\test_e2e.py` | Teste de ponta a ponta com uma IA falsa (sem chave, sem internet) |
+| `.venv\Scripts\python tests\test_pipeline.py` | Teste rápido de frames e render |
 
-```env
-OPENAI_BASE_URL=https://api.openrouter.ai/api/v1
-OPENAI_API_KEY=sua-chave-aqui
-VISION_MODEL=google/gemini-flash-1.5
-```
-
-## Uso
-
-### Criar um template
-
-```bash
-python -m clipcraft.cli init-template meu_template --format 9:16
-```
-
-Edita o arquivo `templates/meu_template.json` conforme necessario.
-
-### Gerar clipes a partir de uma URL
-
-```bash
-python -m clipcraft.cli clip "https://www.youtube.com/watch?v=..." \
-  --context "carros batendo" \
-  --template templates/vertical_short.json \
-  --top-k 3
-```
-
-### Usar um arquivo de video local
-
-```bash
-python -m clipcraft.cli clip "caminho/para/video.mp4" \
-  --context "gol de bicycle" \
-  --template templates/vertical_short.json \
-  --top-k 5 \
-  --interval 1.0 \
-  --window 8.0
-```
-
-### Parametros uteis
-
-| Parametro | Padrao | Descricao |
-|-----------|--------|-----------|
-| `--context` | obrigatorio | O que voce quer extrair do video |
-| `--template` | obrigatorio | Caminho do JSON de template |
-| `--output-dir` | `./output` | Pasta de saida |
-| `--interval` | `2.0` | Segundos entre frames extraidos |
-| `--window` | `10.0` | Tamanho da janela analisada pela IA |
-| `--stride` | `5.0` | Avanco entre janelas |
-| `--top-k` | `5` | Maximo de clipes a gerar |
-| `--score-threshold` | `6.0` | Nota minima (0-10) para gerar clipe |
-| `--model` | `gpt-4o-mini` | Modelo de visao |
-| `--keep-frames` | - | Mantem frames apos gerar clipes |
-
-## Estrutura do template
-
-Veja exemplos em `templates/`. Principais campos:
-
-```json
-{
-  "name": "vertical_short",
-  "output": {
-    "width": 1080,
-    "height": 1920,
-    "fps": 30,
-    "video_codec": "libx264",
-    "audio_codec": "aac",
-    "preset": "fast",
-    "crf": 23
-  },
-  "captions": {
-    "enabled": false,
-    "font_size": 56,
-    "font_color": "white",
-    "outline_color": "black",
-    "outline_width": 4,
-    "position": "bottom"
-  },
-  "overlays": [
-    {
-      "type": "text",
-      "text": "@seu_canal",
-      "x": "w-text_w-40",
-      "y": "40",
-      "start": 0
-    }
-  ],
-  "fit_with_padding": true,
-  "min_clip_duration": 5,
-  "max_clip_duration": 60
-}
-```
+Para usar outro Python, defina `CLIPCRAFT_PYTHON` com o caminho do executável antes de abrir o app.
 
 ## Como funciona
 
-1. O video e baixado (se for URL) ou carregado do disco.
-2. `ffmpeg` extrai frames a cada N segundos.
-3. Os frames sao agrupados em janelas de tempo.
-4. Cada janela e enviada para o modelo de visao junto com o contexto do usuario.
-5. A IA responde se aquela janela e relevante, com score e sugestao de inicio/fim.
-6. Janelas proximas sao unidas e os melhores clipes sao renderizados com o template.
+```
+┌──────────────── Electron ────────────────┐        ┌────────── Python (clipcraft) ──────────┐
+│ main: inicia o backend em porta livre    │ spawn  │ server/app.py   FastAPI em 127.0.0.1   │
+│       com token aleatório, diálogos,     ├───────▶│ server/jobs.py  fila (1 job por vez)   │
+│       abrir pasta                        │        │                 + gravação de lives    │
+│ renderer: React + Tailwind               │ HTTP + │ pipeline.py     download → Whisper →   │
+│       telas, fila ao vivo, galeria       │◀──────▶│                 frames → IA → ffmpeg   │
+└──────────────────────────────────────────┘   WS   └────────────────────────────────────────┘
+```
 
-## Limitacoes da versao simples
+1. **Vídeo:** `yt-dlp` baixa o link, ou o arquivo local é usado direto.
+2. **Áudio:** o Whisper roda no seu PC (o modelo é baixado no primeiro uso) e gera o texto com o tempo de cada palavra.
+3. **Frames:** o ffmpeg tira um frame a cada N segundos e agrupa em janelas (ex.: 10 s, avançando 5 s).
+4. **IA:** cada janela (3 frames + o que foi falado) vai para a IA de visão com o seu contexto. Ela responde se é relevante, uma nota e o início e fim sugeridos.
+5. **Cortes:** trechos vizinhos são unidos, filtrados pela nota mínima e ordenados; ficam os N melhores.
+6. **Render:** o ffmpeg aplica o template (escala, crop ou barras, legendas ASS e textos) e gera MP4 e miniatura.
 
-- Nao transcreve audio automaticamente (a analise e visual).
-- Legendas queimadas sao basicas (placeholder; para legendas reais, use uma etapa de transcriacao).
-- Nao faz upload automatico para redes sociais.
-- Nao grava lives em tempo real (apenas baixa URLs de live ja publicadas).
+Lives: `streamlink` → `ffmpeg -f segment` grava blocos `.ts`; cada bloco fechado entra na fila como um job normal.
 
-## Licenca
+## Estrutura
+
+```
+src/
+  main/index.ts            processo principal do Electron (inicia/encerra o Python)
+  preload/index.ts         ponte segura entre a janela e o sistema
+  renderer/src/
+    App.tsx                layout responsivo e navegação
+    Boot.tsx               tela de "ligando o motor" e erros de inicialização
+    lib/api.ts             tipos e cliente da API
+    lib/store.tsx          estado global + WebSocket de eventos
+    components/            UI básica e pré-visualização de template
+    pages/                 Novo corte, Fila, Clipes, Lives, Templates, Ajustes
+clipcraft/
+  server/                  API local (FastAPI), fila de jobs, eventos
+  pipeline.py              orquestra o corte
+  analyzer.py              conversa com a IA de visão
+  transcriber.py           Whisper
+  captions.py              gera legendas ASS (palavra por palavra ou linha)
+  clip_generator.py        render com ffmpeg + miniatura
+  live_recorder.py         gravação de lives em blocos
+  settings.py              ajustes salvos em data/settings.json
+  cli.py                   uso por linha de comando (opcional)
+templates/                 templates de exemplo (copiados para data/templates)
+tests/                     testes locais
+```
+
+## Onde ficam os dados
+
+Em desenvolvimento, tudo fica em `data/` na raiz do projeto (ignorado pelo Git): `settings.json` (inclusive a chave da IA), `templates/`, `jobs.json` e `output/<job>/clips/`. No app instalado, fica na pasta de dados do usuário do Electron. A pasta dos clipes pode ser trocada em **Ajustes**.
+
+## Segurança
+
+- O backend escuta só em `127.0.0.1`, numa porta aleatória, e exige um token gerado a cada abertura do app.
+- A chave da IA fica só no seu PC e nunca volta para a interface (ela só mostra que existe uma salva).
+
+## Uso responsável
+
+Corte vídeos seus ou que você tem permissão para usar, e respeite os termos dos sites de onde baixa e onde posta.
+
+## Licença
 
 MIT
