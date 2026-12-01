@@ -6,14 +6,16 @@
  */
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { findBrowser, hasSession, loginWithBrowser, logout } from './youtubeLogin'
+import { installRuntime, runtimePython, runtimeReady } from './runtime'
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 
 type BackendState =
   | { status: 'starting'; logs: string[] }
+  | { status: 'installing'; step: string; progress: number | null; logs: string[] }
   | { status: 'ready'; port: number; token: string }
   | { status: 'error'; error: string; logs: string[] }
 
@@ -67,14 +69,49 @@ function broadcast(): void {
   win?.webContents.send('backend:state', backend)
 }
 
+/** App instalado (ou CLIPCRAFT_USE_RUNTIME=1 para testar): usa o Python próprio, instalado na 1ª abertura. */
+async function resolvePython(root: string, dataDir: string): Promise<string | null> {
+  if (process.env.CLIPCRAFT_PYTHON) return process.env.CLIPCRAFT_PYTHON
+  if (!app.isPackaged && !process.env.CLIPCRAFT_USE_RUNTIME) return findPython(root)
+  const req = join(root, 'requirements.txt')
+  if (runtimeReady(dataDir, req)) return runtimePython(dataDir)
+  try {
+    let last = 0
+    return await installRuntime(
+      dataDir,
+      req,
+      (p) => {
+        backend = { status: 'installing', step: p.step, progress: p.progress, logs }
+        const now = Date.now()
+        if (now - last > 250 || p.progress === 1) {
+          last = now
+          broadcast()
+        }
+      },
+      pushLog
+    )
+  } catch (err) {
+    backend = {
+      status: 'error',
+      error: `Não consegui preparar o motor do app: ${(err as Error).message}. Confira a internet e clique em “Tentar de novo”.`,
+      logs
+    }
+    broadcast()
+    return null
+  }
+}
+
 async function startBackend(): Promise<void> {
   backend = { status: 'starting', logs }
   broadcast()
   const root = backendRoot()
-  const python = findPython(root)
+  const dataDir = getDataDir()
+  const python = await resolvePython(root, dataDir)
+  if (!python) return
+  backend = { status: 'starting', logs }
+  broadcast()
   const port = await freePort()
   const token = randomBytes(24).toString('hex')
-  const dataDir = getDataDir()
 
   pushLog(`Iniciando backend: ${python} -m clipcraft.server --port ${port}`)
   py = spawn(python, ['-m', 'clipcraft.server', '--port', String(port), '--data', dataDir], {
@@ -95,7 +132,7 @@ async function startBackend(): Promise<void> {
   py.on('error', (err) => {
     backend = {
       status: 'error',
-      error: `Não consegui iniciar o Python (${python}): ${err.message}. Instale o Python 3.10+ e rode "pip install -r requirements.txt".`,
+      error: `Não consegui iniciar o motor do app (${python}): ${err.message}.`,
       logs
     }
     broadcast()
@@ -120,6 +157,14 @@ async function startBackend(): Promise<void> {
       if (r.ok) {
         backend = { status: 'ready', port, token }
         broadcast()
+        // Só no modo de desenvolvimento: deixa porta/token num arquivo para scripts de teste usarem a API.
+        if (!app.isPackaged) {
+          try {
+            writeFileSync(join(dataDir, 'dev-backend.json'), JSON.stringify({ port, token }))
+          } catch {
+            /* opcional */
+          }
+        }
         return
       }
     } catch {
@@ -141,14 +186,20 @@ function stopBackend(): void {
 }
 
 function createWindow(): void {
+  const icon = [join(app.getAppPath(), 'build', 'icon.ico'), join(process.resourcesPath ?? '', 'icon.ico')].find((p) => existsSync(p))
   win = new BrowserWindow({
     width: 1280,
     height: 820,
-    minWidth: 380,
-    minHeight: 560,
+    // Abaixo disso o layout de computador quebra (a coluna da prévia some)
+    minWidth: 1040,
+    minHeight: 680,
     backgroundColor: '#0b0d12',
     title: 'ClipCraft',
+    icon,
     autoHideMenuBar: true,
+    // Sem a barra de título branca do Windows: a barra escura é desenhada pelo app (TitleBar)
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#0b0d12', symbolColor: '#cbd2e1', height: 40 },
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -210,6 +261,18 @@ ipcMain.handle('shell:openPath', (_e, p: string) => shell.openPath(p))
 ipcMain.handle('shell:showItem', (_e, p: string) => shell.showItemInFolder(p))
 
 let quitting = false
+app.setAppUserModelId('app.clipcraft')
+// Uma janela só: abrir de novo traz a que já está aberta (evita dois motores e dois downloads)
+if (app.isPackaged && !app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore()
+      win.focus()
+    }
+  })
+}
 app.whenReady().then(() => {
   createWindow()
   startBackend()

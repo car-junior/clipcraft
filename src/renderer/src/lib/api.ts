@@ -2,6 +2,7 @@
 
 export type BackendState =
   | { status: 'starting'; logs: string[] }
+  | { status: 'installing'; step: string; progress: number | null; logs: string[] }
   | { status: 'ready'; port: number; token: string }
   | { status: 'error'; error: string; logs: string[] }
 
@@ -26,7 +27,36 @@ declare global {
   }
 }
 
-export const bridge = window.clipcraft
+/**
+ * Fora do Electron (só para desenvolvimento e avaliação de interface): abre no navegador com
+ * http://localhost:5173/?port=PORTA&token=TOKEN (os dois ficam em data/dev-backend.json).
+ * Diálogos de arquivo viram uma caixa para colar o caminho.
+ */
+function browserBridge(): Bridge {
+  const q = new URLSearchParams(location.search)
+  const port = Number(q.get('port'))
+  const token = q.get('token') ?? ''
+  const state: BackendState = port
+    ? { status: 'ready', port, token }
+    : { status: 'error', error: 'Abra pelo app, ou no navegador com ?port=…&token=… (data/dev-backend.json).', logs: [] }
+  const ask = async (what: string) => window.prompt(`Caminho do ${what}:`) || null
+  return {
+    getBackend: async () => state,
+    restartBackend: async () => state,
+    onBackend: () => () => {},
+    openVideo: () => ask('vídeo'),
+    openAudio: () => ask('áudio'),
+    openFolder: () => ask('pasta'),
+    youtubeLogin: async () => ({ ok: false, reason: 'browser', message: 'Disponível só no app.' }),
+    youtubeStatus: async () => ({ loggedIn: false, browser: null }),
+    youtubeLogout: async () => false,
+    openPath: async () => '',
+    showItem: async () => {},
+    pathForFile: (f: File) => f.name
+  }
+}
+
+export const bridge: Bridge = window.clipcraft ?? browserBridge()
 
 export interface Clip {
   file: string
@@ -78,6 +108,18 @@ export interface JobOptions {
   search_mode?: 'auto' | 'speech' | 'visual' | 'both'
   top_label?: string
   bottom_label?: string
+  title_text?: string
+  instruction?: string
+}
+
+export interface EditPlan {
+  playback: 'together' | 'top_first' | 'bottom_first'
+  speed: number
+  end_freeze: number
+  original_audio: 'keep' | 'mute'
+  audio_side: '' | 'top' | 'bottom' | 'both'
+  unsupported: string[]
+  summary: string
 }
 
 export interface LiveSession {
@@ -94,7 +136,7 @@ export interface LiveSession {
   job_ids: string[]
 }
 
-export type Layout = 'fullscreen' | 'stream_gameplay' | 'comparison'
+export type Layout = 'fullscreen' | 'stream_gameplay' | 'comparison' | 'ranking'
 
 export interface Region {
   x: number
@@ -113,11 +155,34 @@ export interface CaptionStyle {
   outline_color: string
   outline_width: number
   highlight_color: string
-  position: 'bottom' | 'top' | 'center'
+  position: 'bottom' | 'top' | 'center' | 'split'
   max_chars_per_line: number
   max_lines: number
   uppercase: boolean
   active_scale: number
+  animation: boolean
+  box: boolean
+  box_color: string
+  box_opacity: number
+  preset: string
+}
+
+export interface FontInfo {
+  name: string
+  file: string
+  description: string
+  source: 'google' | 'system'
+  available: boolean
+}
+
+export interface TextCard {
+  enabled: boolean
+  text: string
+  auto: boolean
+  duration: number
+  font_size: number
+  color: string
+  bg_color: string
 }
 
 export interface Template {
@@ -130,7 +195,32 @@ export interface Template {
   game_region: Region
   divider: boolean
   divider_color: string
-  labels: { enabled: boolean; top_text: string; bottom_text: string; font_size: number; color: string; bg_color: string }
+  divider_width: number
+  labels: {
+    enabled: boolean
+    top_text: string
+    bottom_text: string
+    font_size: number
+    color: string
+    bg_color: string
+    top_color: string
+    bottom_color: string
+    style: 'tag' | 'text'
+    position: 'left' | 'center' | 'right'
+  }
+  vs: { enabled: boolean; text: string; font_size: number; color: string; outline_color: string; tilt: boolean }
+  hook: TextCard
+  outro: TextCard
+  ranking: {
+    title: string
+    title_size: number
+    title_color: string
+    accent_color: string
+    item_size: number
+    item_color: string
+    order: 'countdown' | 'countup'
+    clip_seconds: number
+  }
   audio_source: 'top' | 'bottom'
   channel: {
     enabled: boolean
@@ -226,7 +316,7 @@ export interface SetupOverview {
     models: { id: string; size_gb: number; families: string[]; vision: boolean | null }[]
   }
   whisper: { downloaded: string[]; selected: string; catalog: WhisperModel[] }
-  vision: { selected: string; catalog: VisionModel[]; default: string }
+  vision: { selected: string; catalog: VisionModel[]; default: string; gpu: { name: string; vram_gb: number } | null; recommended: string }
   text: { selected: string; effective: string }
   steps: Record<StepId, boolean>
   ready: boolean
@@ -258,6 +348,28 @@ export async function voiceSample(voice: string, speed: number, text = ''): Prom
   })
   if (!r.ok) throw new ApiError((await r.json().catch(() => ({}))).detail ?? 'Falha ao gerar a voz')
   return URL.createObjectURL(await r.blob())
+}
+
+export function fontUrl(name: string): string {
+  return `${base}/api/fonts/file/${encodeURIComponent(name)}?token=${token}`
+}
+
+/** Registra as fontes do Google no navegador para a prévia ficar igual ao vídeo. */
+export async function loadFonts(): Promise<FontInfo[]> {
+  const list = await req<FontInfo[]>('GET', '/api/fonts')
+  await Promise.all(
+    list
+      .filter((f) => f.source === 'google')
+      .map(async (f) => {
+        try {
+          const face = new FontFace(f.name, `url(${fontUrl(f.name)})`)
+          document.fonts.add(await face.load())
+        } catch {
+          /* sem internet: a prévia usa a fonte padrão */
+        }
+      })
+  )
+  return list
 }
 
 export function mediaUrl(jobId: string, file: string): string {
@@ -316,6 +428,11 @@ export const api = {
   youtube: () => req<{ session: boolean; browser: string; js_runtime: string }>('GET', '/api/youtube'),
   youtubeTest: () => req<{ ok: boolean; title?: string; error?: string }>('POST', '/api/youtube/test'),
   voices: () => req<Voice[]>('GET', '/api/voices'),
+  fonts: () => req<FontInfo[]>('GET', '/api/fonts'),
+  instruction: (text: string, template: string) => req<EditPlan>('POST', '/api/instruction', { text, template }),
+  help: () => req<{ title: string; body: string }[]>('GET', '/api/help'),
+  ask: (question: string) =>
+    req<{ answer: string; sources: string[]; ai: boolean; model?: string }>('POST', '/api/help/ask', { question }),
   downloadVoice: (voice: string) => req<SetupTask>('POST', '/api/voices/download', { voice }),
   lives: () => req<LiveSession[]>('GET', '/api/lives'),
   startLive: (b: {

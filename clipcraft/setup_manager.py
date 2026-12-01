@@ -44,7 +44,7 @@ VISION_MODELS = [
         "id": "qwen3-vl:2b-instruct",
         "name": "Qwen3-VL 2B",
         "size_gb": 1.9,
-        "tier": "Leve",
+        "tier": "Rápido · PC simples",
         "description": "O mais rápido e leve. Bom para PCs sem placa de vídeo dedicada.",
     },
     {
@@ -58,7 +58,7 @@ VISION_MODELS = [
         "id": "qwen3-vl:8b-instruct",
         "name": "Qwen3-VL 8B",
         "size_gb": 6.1,
-        "tier": "Recomendado",
+        "tier": "Mais preciso · PC forte",
         "recommended": True,
         "description": "O que mais acerta. Ideal com placa de vídeo de 8 GB ou mais.",
     },
@@ -434,6 +434,36 @@ def resolve_text_model(s=None) -> str:
     return s.vision_model
 
 
+_GPU: list = []
+
+
+def gpu_info() -> dict | None:
+    """Placa de vídeo NVIDIA (nome e memória), para recomendar o modelo. Lido uma vez só."""
+    if not _GPU:
+        info = None
+        try:
+            r = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                               capture_output=True, text=True, timeout=5,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if r.returncode == 0 and r.stdout.strip():
+                name, mem = r.stdout.strip().splitlines()[0].rsplit(",", 1)
+                info = {"name": name.strip(), "vram_gb": round(int(mem) / 1024, 1)}
+        except Exception:
+            info = None
+        _GPU.append(info)
+    return _GPU[0]
+
+
+def recommended_model(gpu: dict | None) -> str:
+    if not gpu:
+        return "qwen3-vl:2b-instruct"
+    if gpu["vram_gb"] >= 7.5:
+        return "qwen3-vl:8b-instruct"
+    if gpu["vram_gb"] >= 5.5:
+        return "qwen3-vl:4b-instruct"
+    return "qwen3-vl:2b-instruct"
+
+
 def overview() -> dict:
     s = load_settings()
     ff = ffmpeg_status()
@@ -451,7 +481,8 @@ def overview() -> dict:
         "ffmpeg": ff,
         "ollama": ol,
         "whisper": {**wh, "selected": s.whisper_model, "catalog": WHISPER_MODELS},
-        "vision": {"selected": s.vision_model, "catalog": VISION_MODELS, "default": DEFAULT_VISION_MODEL},
+        "vision": {"selected": s.vision_model, "catalog": VISION_MODELS, "default": DEFAULT_VISION_MODEL,
+                   "gpu": gpu_info(), "recommended": recommended_model(gpu_info())},
         "text": {"selected": s.text_model, "effective": resolve_text_model(s) if ol["running"] else s.text_model},
         "steps": steps,
         "ready": all(steps.values()),

@@ -1,6 +1,6 @@
 {
   "name": "comparacao",
-  "description": "Dois vídeos empilhados para comparar (ex.: GTA 5 × GTA 6).",
+  "description": "Dois vídeos empilhados com selo VS na divisória e o nome de cada lado no canto.",
   "layout": "comparison",
   "fit": "fill",
   "split": 0.5,
@@ -18,39 +18,85 @@
   },
   "divider": true,
   "divider_color": "#FFFFFF",
+  "divider_width": 4,
   "labels": {
     "enabled": true,
     "top_text": "VÍDEO 1",
     "bottom_text": "VÍDEO 2",
-    "font_size": 56,
+    "font_size": 60,
     "color": "#FFFFFF",
-    "bg_color": "#8B5CF6"
+    "bg_color": "#8B5CF6",
+    "top_color": "#22C55E",
+    "bottom_color": "#FACC15",
+    "style": "text",
+    "position": "right"
+  },
+  "vs": {
+    "enabled": true,
+    "text": "VS",
+    "font_size": 140,
+    "color": "#FFFFFF",
+    "outline_color": "#EF4444",
+    "tilt": true
   },
   "audio_source": "top",
+  "hook": {
+    "enabled": true,
+    "text": "",
+    "auto": true,
+    "duration": 2.5,
+    "font_size": 60,
+    "color": "#111111",
+    "bg_color": "#FFFFFF"
+  },
+  "outro": {
+    "enabled": true,
+    "text": "QUAL FOI MELHOR? COMENTA",
+    "auto": false,
+    "duration": 2.5,
+    "font_size": 60,
+    "color": "#111111",
+    "bg_color": "#FFFFFF"
+  },
+  "ranking": {
+    "title": "RANKING DOS *MELHORES* MOMENTOS",
+    "title_size": 92,
+    "title_color": "#FFFFFF",
+    "accent_color": "#22C55E",
+    "item_size": 52,
+    "item_color": "#FFFFFF",
+    "order": "countdown",
+    "clip_seconds": 7.0
+  },
   "channel": {
     "enabled": true,
     "text": "@seu_canal",
     "position": "top",
-    "font_size": 44,
+    "font_size": 34,
     "color": "#FFFFFF",
     "bg_color": "#000000",
-    "bg_opacity": 0.55
+    "bg_opacity": 0.0
   },
   "captions": {
     "enabled": false,
     "mode": "word",
-    "font_name": "Arial Black",
+    "font_name": "Poppins Black",
     "font_file": null,
-    "font_size": 76,
+    "font_size": 100,
     "font_color": "#FFFFFF",
     "outline_color": "#000000",
-    "outline_width": 5,
+    "outline_width": 7,
     "highlight_color": "#FACC15",
-    "position": "bottom",
-    "max_chars_per_line": 18,
-    "max_lines": 2,
+    "position": "split",
+    "max_chars_per_line": 14,
+    "max_lines": 1,
     "uppercase": true,
-    "active_scale": 1.15
+    "active_scale": 1.12,
+    "animation": true,
+    "box": false,
+    "box_color": "#000000",
+    "box_opacity": 0.75,
+    "preset": "viral"
   },
   "narration": {
     "enabled": false,
@@ -73,8 +119,8 @@
   },
   "overlays": [],
   "extra_filters": [],
-  "min_clip_duration": 8.0,
-  "max_clip_duration": 45.0,
+  "min_clip_duration": 6.0,
+  "max_clip_duration": 20.0,
   "whisper_model": "base",
   "whisper_language": null
 }

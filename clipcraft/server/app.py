@@ -40,6 +40,9 @@ async def lifespan(app: FastAPI):
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     templates_dir()
+    from clipcraft import fonts
+
+    fonts.ensure_all_in_background()
     setup_manager.add_bin_to_path()
     setup_manager.tasks.publish = bus.publish
     # Liga o Ollama em segundo plano se ele já estiver instalado
@@ -241,6 +244,75 @@ def youtube_test():
         return {"ok": True, "title": info.get("title")}
     except Exception as exc:
         return {"ok": False, "error": str(_friendly(exc))[:400]}
+
+
+# ---------------- instrução de edição ----------------
+class InstructionIn(BaseModel):
+    text: str = Field(max_length=600)
+    template: str = ""
+
+
+@app.post("/api/instruction")
+def instruction_preview(body: InstructionIn):
+    """Mostra o que a IA entendeu da instrução antes de gerar."""
+    from clipcraft.analyzer import get_client
+    from clipcraft.instructions import parse_instruction
+    from clipcraft.template import load_template
+
+    s = load_settings()
+    layout = "fullscreen"
+    if body.template and NAME_RE.match(body.template):
+        try:
+            layout = load_template(templates_dir() / f"{body.template}.json").layout
+        except Exception:
+            pass
+    client = None
+    model = s.vision_model
+    if setup_manager.ollama_running() and s.vision_model:
+        client = get_client(s.api_key or "ollama", s.base_url or f"{setup_manager.OLLAMA_URL}/v1")
+        model = setup_manager.resolve_text_model(s)
+    return parse_instruction(client, model, body.text, layout).to_dict()
+
+
+# ---------------- dúvidas ----------------
+@app.get("/api/help")
+def help_sections():
+    from clipcraft import helpdesk
+
+    return helpdesk.sections()
+
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=2, max_length=500)
+
+
+@app.post("/api/help/ask")
+def help_ask(body: AskIn):
+    from clipcraft import helpdesk
+
+    s = load_settings()
+    running = setup_manager.ollama_running()
+    installed = [m["id"] for m in setup_manager.ollama_models()] if running else []
+    return helpdesk.ask(body.question, setup_manager.OLLAMA_URL, installed, s.vision_model if running else "")
+
+
+# ---------------- fontes ----------------
+@app.get("/api/fonts")
+def list_fonts():
+    from clipcraft import fonts
+
+    return fonts.catalog()
+
+
+@app.get("/api/fonts/file/{name}")
+def font_file(name: str):
+    """O arquivo da fonte, para a prévia da interface ficar igual ao vídeo."""
+    from clipcraft import fonts
+
+    p = fonts.ensure_font(name)
+    if not p:
+        raise HTTPException(404, "Fonte não encontrada")
+    return FileResponse(p, media_type="font/ttf", headers={"Cache-Control": "max-age=86400"})
 
 
 # ---------------- vozes (narração) ----------------

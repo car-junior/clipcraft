@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Radio, Square } from 'lucide-react'
 import { api, DEFAULT_OPTIONS, fmtTime, type LiveSession } from '../lib/api'
 import { useStore } from '../lib/store'
-import { Badge, Button, Card, Empty, Field, Input, PageHeader, Select, Slider, TextArea } from '../components/ui'
+import { Badge, Button, Card, Empty, Field, Input, PageHeader, Select, Slider, TextArea, confirmAction } from '../components/ui'
+import { prettyName, layoutName } from '../components/TemplatePreview'
 
 function Elapsed({ live }: { live: LiveSession }) {
   const [now, setNow] = useState(Date.now() / 1000)
@@ -16,7 +17,7 @@ function Elapsed({ live }: { live: LiveSession }) {
 }
 
 export function LivesPage() {
-  const { lives, jobs, templates, toast, go } = useStore()
+  const { lives, jobs, templates, toast, go, health } = useStore()
   const [url, setUrl] = useState('')
   const [context, setContext] = useState('')
   const [template, setTemplate] = useState('')
@@ -42,7 +43,15 @@ export function LivesPage() {
     }
   }
 
-  const ok = /^https?:\/\/\S+$/.test(url.trim()) && context.trim().length >= 2 && !!template
+  const urlOk = /^https?:\/\/\S+\.\S+/.test(url.trim())
+  const ok = urlOk && context.trim().length >= 2 && !!template && !!health?.ready
+  const missing = !health?.ready
+    ? 'Antes, termine a instalação em Ajustes.'
+    : !urlOk
+      ? 'Cole o link da live.'
+      : context.trim().length < 2
+        ? 'Diga o que procurar.'
+        : ''
 
   return (
     <>
@@ -52,30 +61,33 @@ export function LivesPage() {
           <h2 className="flex items-center gap-2 font-semibold">
             <Radio className="size-4 text-red-400" /> Nova gravação
           </h2>
-          <Field label="Link da live" hint="Twitch, YouTube Live, Kick… (usa streamlink)">
+          <Field label="Link da live" hint="Twitch, YouTube Live, Kick…">
             <Input placeholder="https://www.twitch.tv/canal" value={url} onChange={(e) => setUrl(e.target.value)} />
           </Field>
           <Field label="O que procurar">
             <TextArea rows={2} placeholder="Ex.: carros batendo" value={context} onChange={(e) => setContext(e.target.value)} />
           </Field>
-          <Field label="Template">
+          <Field label="Estilo do Short" hint="Comparação não aparece aqui: ela precisa de dois vídeos.">
             <Select value={template} onChange={(e) => setTemplate(e.target.value)}>
               {usable.map((t) => (
-                <option key={t.name}>{t.name}</option>
+                <option key={t.name} value={t.name}>
+                  {prettyName(t.name)} ({layoutName(t.layout)})
+                </option>
               ))}
             </Select>
           </Field>
-          <Field label="Analisar a cada" hint="A live é gravada em blocos; cada bloco fechado vira um corte na fila.">
+          <Field label="Gerar cortes a cada" hint={`A live é gravada em blocos. O primeiro corte começa a ser preparado depois de ${minutes} min.`}>
             <Slider value={minutes} min={1} max={30} format={(v) => `${v} min`} onChange={setMinutes} />
           </Field>
           <Button variant="primary" className="w-full" disabled={!ok} loading={busy} icon={<Radio className="size-4" />} onClick={start}>
             Começar a gravar
           </Button>
+          {missing ? <p className="text-center text-xs text-muted">{missing}</p> : <p className="text-center text-xs text-muted">Deixe o app aberto durante a gravação.</p>}
         </Card>
 
         <div className="space-y-3">
           {lives.length === 0 ? (
-            <Empty icon={<Radio className="size-7" />} title="Nenhuma live gravando" text="Comece uma gravação ao lado. Você pode gravar várias ao mesmo tempo." />
+            <Empty icon={<Radio className="size-7" />} title="Nenhuma live gravando" text="Preencha o formulário para começar. Live que já acabou? Use o Novo corte com o link do vídeo." />
           ) : (
             lives.map((l) => {
               const lj = jobs.filter((j) => l.job_ids.includes(j.id))
@@ -100,11 +112,18 @@ export function LivesPage() {
                       </div>
                       <h3 className="mt-1.5 truncate font-semibold">{l.url}</h3>
                       <p className="text-sm text-muted">
-                        “{l.context}” · {l.template} · blocos de {l.segment_minutes} min
+                        “{l.context}” · {prettyName(l.template)} · cortes a cada {l.segment_minutes} min
                       </p>
                     </div>
                     {l.status === 'recording' && (
-                      <Button size="sm" variant="danger" icon={<Square className="size-3.5" />} onClick={() => api.stopLive(l.id)}>
+                      <Button size="sm" variant="danger" icon={<Square className="size-3.5" />} onClick={async () => {
+                          if (!(await confirmAction({ title: 'Parar a gravação?', text: 'O que já foi gravado continua sendo cortado.', ok: 'Parar', cancel: 'Continuar gravando', danger: true }))) return
+                          try {
+                            await api.stopLive(l.id)
+                          } catch (e) {
+                            toast((e as Error).message, 'error')
+                          }
+                        }}>
                         Parar
                       </Button>
                     )}
@@ -114,7 +133,7 @@ export function LivesPage() {
                     {[
                       ['Blocos gravados', l.segments],
                       ['Analisando', lj.filter((j) => j.status === 'running' || j.status === 'queued').length],
-                      ['Clipes', clips]
+                      ['Vídeos prontos', clips]
                     ].map(([k, v]) => (
                       <div key={k} className="rounded-xl bg-bg py-3">
                         <div className="text-xl font-semibold">{v}</div>
@@ -124,7 +143,7 @@ export function LivesPage() {
                   </div>
                   {clips > 0 && (
                     <button className="mt-3 text-sm text-accent hover:underline" onClick={() => go('clips')}>
-                      Ver clipes →
+                      Ver vídeos prontos →
                     </button>
                   )}
                 </Card>

@@ -37,3 +37,6 @@ output/
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+analises/
+build/vc_redist.x64.exe
+dist/

@@ -45,7 +45,8 @@ def start_mock_ai(port: int) -> None:
         m = re.search(r"\(1 ≈ ([\d.]+)s", text)  # varredura em grade (analyzer.analyze_window)
         if m:
             s = float(m.group(1))
-            answer = json.dumps({"relevant": s < 12, "score": 8.5, "tiles": [1, 2]})
+            # dois trechos separados (0–8 s e 16–20 s) para o ranking ter 2 momentos
+            answer = json.dumps({"relevant": int(s // 8) % 2 == 0, "score": 8.5 if s < 8 else 7.5, "tiles": [1, 2]})
         elif "diga o que esta grade" in text:  # motivo dos escolhidos (describe_moment)
             answer = json.dumps({"reason": "carro batendo na parede"})
         elif "narrador" in text:
@@ -128,8 +129,8 @@ def main() -> int:
         print("ok  teste de conexão com a IA")
 
         templates = {t["name"]: t for t in call("GET", "/api/templates")}
-        assert {"gameplay_tela_cheia", "live_gameplay", "comparacao"} <= set(templates), templates.keys()
-        print("ok  3 templates de exemplo")
+        assert {"gameplay_tela_cheia", "live_gameplay", "comparacao", "ranking"} <= set(templates), templates.keys()
+        print("ok  4 templates de exemplo")
 
         # Sem o segundo vídeo, a comparação deve ser recusada
         try:
@@ -143,7 +144,9 @@ def main() -> int:
         cases = [
             ("gameplay_tela_cheia", {}),  # narração com voz + legenda + música
             ("live_gameplay", {}),
-            ("comparacao", {"second_source": str(video2)}),
+            ("comparacao", {"second_source": str(video2), "top_label": "GTA 5", "bottom_label": "GTA 6",
+                            "instruction": "primeiro o de cima toca e o de baixo fica parado, depois o de baixo toca"}),
+            ("ranking", {"top_k": 3}),  # vários momentos num Short só
         ]
         for name, extra in cases:
             job = call("POST", "/api/jobs", {"source": str(video), "context": "carros batendo", "template": name,
@@ -160,8 +163,16 @@ def main() -> int:
             probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
                                     "-of", "csv=p=0", str(clip)], capture_output=True, text=True).stdout
             assert "1080,1920" in probe and "audio" in probe, probe
+            if extra.get("instruction"):
+                dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                            str(clip)], capture_output=True, text=True).stdout)
+                assert dur >= 1.8 * (c["end"] - c["start"]), f"um de cada vez deveria dobrar a duração: {dur}"
+                print(f"ok  instrução: um vídeo de cada vez ({dur:.1f}s)")
             urllib.request.urlopen(f"{base}/media/{job['id']}/{clip.name}?token={token}").read(100)
             extra_info = f" · narração: {c['narration']!r}" if c.get("narration") else ""
+            if name == "ranking":
+                assert len(job["clips"]) == 1 and c["reason"].startswith("1. "), c
+                extra_info = f" · {c['reason']}"
             print(f"ok  {name}: Short 1080x1920 com áudio{extra_info}")
     finally:
         server.terminate()

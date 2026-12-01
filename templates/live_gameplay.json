@@ -1,9 +1,9 @@
 {
   "name": "live_gameplay",
-  "description": "Câmera do streamer em cima e o jogo embaixo, com a fala virando legenda.",
+  "description": "Câmera do streamer em cima, jogo embaixo e a fala em legenda grande na divisória.",
   "layout": "stream_gameplay",
   "fit": "fill",
-  "split": 0.4,
+  "split": 0.42,
   "camera_region": {
     "x": 0.0,
     "y": 0.0,
@@ -16,41 +16,87 @@
     "w": 1.0,
     "h": 1.0
   },
-  "divider": true,
+  "divider": false,
   "divider_color": "#FFFFFF",
+  "divider_width": 6,
   "labels": {
     "enabled": true,
-    "top_text": "VÍDEO 1",
-    "bottom_text": "VÍDEO 2",
-    "font_size": 56,
+    "top_text": "STREAMER",
+    "bottom_text": "",
+    "font_size": 44,
     "color": "#FFFFFF",
-    "bg_color": "#8B5CF6"
+    "bg_color": "#9146FF",
+    "top_color": "#9146FF",
+    "bottom_color": "#9146FF",
+    "style": "tag",
+    "position": "left"
+  },
+  "vs": {
+    "enabled": true,
+    "text": "VS",
+    "font_size": 130,
+    "color": "#FFFFFF",
+    "outline_color": "#EF4444",
+    "tilt": true
   },
   "audio_source": "top",
+  "hook": {
+    "enabled": true,
+    "text": "",
+    "auto": true,
+    "duration": 3.0,
+    "font_size": 60,
+    "color": "#111111",
+    "bg_color": "#FFFFFF"
+  },
+  "outro": {
+    "enabled": false,
+    "text": "",
+    "auto": false,
+    "duration": 2.5,
+    "font_size": 60,
+    "color": "#111111",
+    "bg_color": "#FFFFFF"
+  },
+  "ranking": {
+    "title": "RANKING DOS *MELHORES* MOMENTOS",
+    "title_size": 92,
+    "title_color": "#FFFFFF",
+    "accent_color": "#22C55E",
+    "item_size": 52,
+    "item_color": "#FFFFFF",
+    "order": "countdown",
+    "clip_seconds": 7.0
+  },
   "channel": {
     "enabled": true,
     "text": "@seu_canal",
     "position": "top",
-    "font_size": 44,
+    "font_size": 34,
     "color": "#FFFFFF",
     "bg_color": "#000000",
-    "bg_opacity": 0.55
+    "bg_opacity": 0.0
   },
   "captions": {
     "enabled": true,
     "mode": "word",
-    "font_name": "Arial Black",
+    "font_name": "Poppins Black",
     "font_file": null,
-    "font_size": 76,
+    "font_size": 100,
     "font_color": "#FFFFFF",
     "outline_color": "#000000",
-    "outline_width": 5,
+    "outline_width": 7,
     "highlight_color": "#FACC15",
-    "position": "center",
-    "max_chars_per_line": 18,
-    "max_lines": 2,
+    "position": "split",
+    "max_chars_per_line": 14,
+    "max_lines": 1,
     "uppercase": true,
-    "active_scale": 1.15
+    "active_scale": 1.12,
+    "animation": true,
+    "box": false,
+    "box_color": "#000000",
+    "box_opacity": 0.75,
+    "preset": "viral"
   },
   "narration": {
     "enabled": false,
@@ -73,7 +119,7 @@
   },
   "overlays": [],
   "extra_filters": [],
-  "min_clip_duration": 8.0,
+  "min_clip_duration": 15.0,
   "max_clip_duration": 45.0,
   "whisper_model": "base",
   "whisper_language": null

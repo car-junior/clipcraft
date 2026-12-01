@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, wsUrl, type Health, type Job, type LiveSession, type SetupOverview, type SetupTask, type Settings, type Template } from './api'
+import { api, wsUrl, type Health, type Job, type JobOptions, type LiveSession, type SetupOverview, type SetupTask, type Settings, type Template } from './api'
 
-export type Page = 'new' | 'queue' | 'clips' | 'lives' | 'templates' | 'settings'
+export type Page = 'new' | 'queue' | 'clips' | 'lives' | 'templates' | 'settings' | 'help'
 
 interface Toast {
   id: number
@@ -28,7 +28,28 @@ interface Store {
   toasts: Toast[]
   focusJob: string | null
   setFocusJob(id: string | null): void
+  tourOpen: boolean
+  startTour(): void
+  endTour(): void
+  /** Uma tela com alterações não salvas pode impedir a troca de tela (devolve false para ficar). */
+  setLeaveGuard(fn: (() => Promise<boolean>) | null): void
+  /** Novo corte preenchido (ex.: "Editar e tentar de novo"). */
+  draft: JobDraft | null
+  editAgain(d: JobDraft): void
+  clearDraft(): void
+  /** Vídeos prontos filtrados por um corte. */
+  clipsJob: string | null
+  showClips(jobId: string | null): void
 }
+
+export interface JobDraft {
+  source: string
+  context: string
+  template: string
+  options: Partial<JobOptions>
+}
+
+const TOUR_KEY = 'clipcraft.tour.done'
 
 const Ctx = createContext<Store | null>(null)
 
@@ -51,6 +72,36 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [focusJob, setFocusJob] = useState<string | null>(null)
   const toastId = useRef(0)
+  const [tourOpen, setTourOpen] = useState(() => !localStorage.getItem(TOUR_KEY))
+  const startTour = useCallback(() => setTourOpen(true), [])
+  const guard = useRef<(() => Promise<boolean>) | null>(null)
+  const setLeaveGuard = useCallback((fn: (() => Promise<boolean>) | null) => void (guard.current = fn), [])
+  const go = useCallback(async (p: Page) => {
+    if (guard.current && !(await guard.current())) return
+    guard.current = null
+    setPage(p)
+  }, [])
+  const [draft, setDraft] = useState<JobDraft | null>(null)
+  const editAgain = useCallback(
+    (d: JobDraft) => {
+      setDraft(d)
+      go('new')
+    },
+    [go]
+  )
+  const clearDraft = useCallback(() => setDraft(null), [])
+  const [clipsJob, setClipsJob] = useState<string | null>(null)
+  const showClips = useCallback(
+    (jobId: string | null) => {
+      setClipsJob(jobId)
+      go('clips')
+    },
+    [go]
+  )
+  const endTour = useCallback(() => {
+    localStorage.setItem(TOUR_KEY, '1')
+    setTourOpen(false)
+  }, [])
 
   const toast = useCallback((text: string, kind: Toast['kind'] = 'info') => {
     const id = ++toastId.current
@@ -115,7 +166,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           setJobsMap((m) => {
             const prev = m[j.id]
             if (prev?.status === 'running' && j.status === 'done') {
-              toast(`Pronto: ${j.clips.length} clipe(s) de “${j.context}”`, 'ok')
+              const n = j.clips.length
+              if (n) toast(`Pronto: ${n === 1 ? '1 Short' : `${n} Shorts`} de “${j.context}”`, 'ok')
+              else toast(`A IA não achou “${j.context}” nesse vídeo. Veja em Meus cortes.`, 'info')
+              notifyDone(j)
             } else if (prev?.status === 'running' && j.status === 'error') {
               toast(j.message, 'error')
             }
@@ -160,7 +214,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value: Store = {
     page,
-    go: setPage,
+    go,
     jobs,
     lives,
     templates,
@@ -176,7 +230,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     toast,
     toasts,
     focusJob,
-    setFocusJob
+    setFocusJob,
+    tourOpen,
+    startTour,
+    endTour,
+    setLeaveGuard,
+    draft,
+    editAgain,
+    clearDraft,
+    clipsJob,
+    showClips
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+/** Aviso do Windows quando um corte termina (útil em esperas longas com o app minimizado). */
+function notifyDone(j: Job) {
+  try {
+    if (!('Notification' in window) || document.hasFocus()) return
+    const n = j.clips.length
+    const go = () =>
+      new Notification(n ? 'Seus Shorts estão prontos' : 'Corte terminado sem resultado', {
+        body: n ? `${n === 1 ? '1 Short' : `${n} Shorts`} de “${j.context}”` : `A IA não achou “${j.context}”.`
+      })
+    if (Notification.permission === 'granted') go()
+    else if (Notification.permission !== 'denied') Notification.requestPermission().then((p) => p === 'granted' && go())
+  } catch {
+    /* sem notificações */
+  }
 }

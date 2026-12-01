@@ -159,8 +159,9 @@ def understand_request(client: OpenAI | None, model: str, context: str, comparis
             f'Um app procura momentos em vídeos para cortar Shorts.{extra}\nPedido do usuário: "{context}"\n\n'
             "Traduza o pedido para a busca:\n"
             "- visual: o que deve APARECER nas imagens de UM vídeo, em poucas palavras concretas, sem instruções "
-            "(ex.: 'jogador driblando um adversário com a bola', 'carro batendo em outro carro'). Vazio se não "
-            "depender da imagem.\n"
+            "(ex.: 'jogador driblando um adversário com a bola', 'carro batendo em outro carro'). SEM nomes de "
+            "pessoas, times ou canais: quem olha as imagens não reconhece rostos, então descreva a AÇÃO "
+            "('Ronaldinho driblando' vira 'jogador driblando um adversário'). Vazio se não depender da imagem.\n"
             "- speech: o que deve ser FALADO nesse momento, em poucas palavras (ex.: 'ele conta como perdeu o "
             "dedo'). Vazio se não depender da fala.\n"
             "- mode: 'visual' se o momento se reconhece pela imagem (lances, jogadas, batidas, gameplay); "
@@ -590,3 +591,69 @@ def pair_by_similarity(client: OpenAI, a_desc: list[str], b_desc: list[str]) -> 
             used_b.add(j)
             pairs.append((i, j, sim))
     return pairs
+
+
+# ---------------------------------------------------------------------------------------------
+# Textos de tela (título de abertura e nomes dos itens do ranking)
+# ---------------------------------------------------------------------------------------------
+
+def _clean_title(text: str, max_words: int) -> str:
+    text = re.sub(r"[\"“”#*]|\s+", " ", text or "").strip(" .:-")
+    text = re.sub(r"[\U0001F000-\U0001FAFF☀-➿]", "", text).strip()  # emojis não aparecem no vídeo
+    return " ".join(text.split()[:max_words]).upper()
+
+
+def write_hook(client: OpenAI | None, model: str, context: str, about: str = "", comparison: bool = False,
+               names: tuple[str, str] | None = None) -> str:
+    """Título curto de abertura (gancho) para os primeiros segundos do Short."""
+    fallback = _clean_title(context, 6)
+    if comparison and names and all(n.strip() for n in names):
+        fallback = f"{names[0].strip()} OU {names[1].strip()}?".upper()
+        about = f"de um lado {names[0].strip()}, do outro {names[1].strip()}"
+    if client is None:
+        return fallback
+    kind = "uma COMPARAÇÃO entre dois vídeos" if comparison else "um Short"
+    examples = ("QUEM DRIBLA MELHOR? | O MESMO LANCE, DOIS GÊNIOS | QUAL DESSES É MAIS BONITO?" if comparison
+                else "ELE NÃO ESPERAVA POR ISSO | A BATIDA MAIS FORTE DO DIA | OLHA O QUE ELE FEZ")
+    prompt = (
+        f"Escreva o TÍTULO que aparece escrito na tela nos 3 primeiros segundos de {kind}.\n"
+        f"Tema pedido pelo criador: \"{context}\"\n" + (f"O que acontece no clipe: {about}\n" if about else "") +
+        f"Exemplos do estilo (não copie): {examples}\n"
+        "Regras: frase natural e gramaticalmente correta, como um humano escreveria; no mesmo idioma do tema; "
+        "de 3 a 7 palavras; desperte curiosidade (pergunta ou afirmação forte); sem emojis, hashtags ou aspas; "
+        "não repita o pedido do criador e não invente nomes que não estejam no tema."
+    )
+    try:
+        data = _chat_json(client, model, prompt, {"type": "object", "properties": {"title": {"type": "string"}},
+                                                    "required": ["title"]}, max_tokens=60)
+        title = _clean_title(str(data.get("title", "")), 9)
+        if not title or len(title.split()) > 8:  # longo demais = veio cortado ou é uma descrição
+            return fallback
+        return title
+    except Exception as exc:
+        logger.warning("Não consegui escrever o título: %s", exc)
+        return fallback
+
+
+def write_item_titles(client: OpenAI | None, model: str, context: str, descriptions: list[str]) -> list[str]:
+    """Nome curto (2 a 4 palavras) para cada momento do ranking, na ordem recebida."""
+    fallback = [_clean_title(d, 4) or f"MOMENTO {i + 1}" for i, d in enumerate(descriptions)]
+    if client is None or not descriptions:
+        return fallback
+    lines = "\n".join(f"{i + 1}. {d}" for i, d in enumerate(descriptions))
+    prompt = (
+        f"Um Short de ranking sobre \"{context}\" vai listar estes momentos:\n{lines}\n\n"
+        "Dê a cada momento um NOME curto e chamativo para a lista na tela (2 a 4 palavras), no mesmo idioma do "
+        "tema, sem numeração, sem emojis, sem aspas. Nomes diferentes entre si. Mesma ordem da lista."
+    )
+    try:
+        data = _chat_json(client, model, prompt, {
+            "type": "object",
+            "properties": {"names": {"type": "array", "items": {"type": "string"}}},
+            "required": ["names"],
+        }, max_tokens=40 * len(descriptions) + 40)
+        names = [_clean_title(str(n), 5) for n in data.get("names", [])]
+    except Exception as exc:
+        logger.warning("Não consegui nomear os momentos: %s", exc)
+        return fallback
+    return [names[i] if i < len(names) and names[i] else fallback[i] for i in range(len(descriptions))]

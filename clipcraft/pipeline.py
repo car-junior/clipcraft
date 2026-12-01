@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 import shutil
+import subprocess
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,10 +16,13 @@ from clipcraft.analyzer import (GRID_FRAMES, ClipSuggestion, analyze_window, des
                                 merge_suggestions, write_narration)
 from clipcraft.clip_generator import Music, SecondVideo, make_thumbnail, render_clip
 from clipcraft.downloader import download_video
-from clipcraft.finder import find_in_transcript, pair_by_similarity, understand_request
+from clipcraft.finder import (find_in_transcript, pair_by_similarity, understand_request, write_hook,
+                              write_item_titles)
 from clipcraft.frame_extractor import FrameWindow, build_windows, detect_cuts, dhash, extract_frames, same_scene
+from clipcraft.instructions import EditPlan, parse_instruction
+from clipcraft.overlays import RankState
 from clipcraft.template import Template
-from clipcraft.utils import ensure_dir, video_duration
+from clipcraft.utils import ensure_dir, find_ffmpeg, video_duration
 
 logger = logging.getLogger("clipcraft")
 
@@ -58,6 +63,8 @@ class PipelineConfig:
     top_label: str = ""  # comparação: nomes dos vídeos neste corte (vazio = os do template)
     bottom_label: str = ""
     search_mode: str = "auto"  # auto | speech (o que é falado) | visual (o que aparece) | both
+    title_text: str = ""  # título na tela (ranking: título da lista). Vazio = o do template ou a IA escreve
+    instruction: str = ""  # instrução de edição livre ("primeiro toca o de cima...")
     keep_frames: bool = False
     keep_video: bool = True
     cancel_event: threading.Event = field(default_factory=threading.Event)
@@ -147,6 +154,13 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
     # deve APARECER e no que deve ser FALADO em cada vídeo.
     req = understand_request(client, cfg.text_model or cfg.model, cfg.context, comparison)
     mode = cfg.search_mode if cfg.search_mode in ("speech", "visual", "both") else req.mode
+    plan = EditPlan()
+    if cfg.instruction.strip():
+        plan = parse_instruction(client, cfg.text_model or cfg.model, cfg.instruction, t.layout)
+        logger.info("Instrução de edição: %s", plan.summary())
+        if plan.unsupported:
+            logger.warning("Da instrução, o app ainda não sabe fazer: %s", "; ".join(plan.unsupported))
+    seq = comparison and plan.playback != "together"
     logger.info("Modo de busca: %s", {"speech": "pelo que é falado", "visual": "pelo que aparece na imagem",
                                       "both": "fala + imagem"}[mode])
 
@@ -155,7 +169,7 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
     audio_idx = 1 if comparison and t.audio_source == "bottom" else 0
     for i, s in enumerate(sources):
         want = (mode in ("speech", "both") or (cfg.use_audio and i == 0)
-                or (t.captions.enabled and not narration_on and i == audio_idx))
+                or (t.captions.enabled and not narration_on and (i == audio_idx or seq)))
         if not want:
             continue
         report("transcribe", i / len(sources), f"Ouvindo {s.label} (Whisper)…")
@@ -187,6 +201,8 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
     report("frames", 1, "Frames prontos" if need_frames else "Busca pela fala: frames não são necessários")
 
     # 4. Análise
+    # Ranking precisa de vários momentos: aceita notas um pouco menores e depois fica com os melhores.
+    threshold = min(cfg.score_threshold, 6.0) if t.layout == "ranking" else cfg.score_threshold
     total_windows = sum(len(s.windows) for s in sources) or 1
     done = 0
     for si, s in enumerate(sources):
@@ -199,7 +215,7 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
 
             for m in find_in_transcript(client, cfg.text_model or cfg.model, s.transcription, req.speech,
                                         t.min_clip_duration, t.max_clip_duration, sp):
-                if m.score >= cfg.score_threshold:
+                if m.score >= threshold:
                     found.append(m)
                     logger.info("Achei na fala de %s: %.0fs–%.0fs nota %.1f — %s", s.label, m.start, m.end, m.score, m.reason)
         rejected: list[list[int]] = []  # "assinaturas" de trechos já descartados
@@ -223,7 +239,7 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
                 if len(errors) >= 3 and len(errors) == idx:
                     raise RuntimeError(f"A IA não está respondendo: {errors[0][:300]}")
                 continue
-            if sugg and sugg.score >= cfg.score_threshold:
+            if sugg and sugg.score >= threshold:
                 vis_found.append(sugg)
                 logger.info("Achei em %s: %.0fs–%.0fs nota %.1f — %s", s.label, sugg.start, sugg.end, sugg.score, sugg.reason)
             elif sugg is None or sugg.score < 3:
@@ -261,6 +277,11 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
         for i, j, sim in matched[: cfg.top_k]:
             logger.info("Par: %.0fs (%s) × %.0fs (%s) — semelhança %.2f", a[i].start, a[i].reason[:60],
                         b[j].start, b[j].reason[:60], sim)
+    elif t.layout == "ranking":
+        # Do melhor (1º) ao pior; a ordem de exibição é decidida na montagem
+        pairs = [(m, None) for m in sources[0].moments[: max(2, cfg.top_k)]]
+        if len(pairs) < 2:
+            raise RuntimeError("O ranking precisa de pelo menos 2 momentos. Tente baixar a nota mínima.")
     else:
         pairs = [(m, None) for m in sorted(sources[0].moments[: cfg.top_k], key=lambda m: m.start)]
     # Motivo por extenso só para os escolhidos (na varredura a IA responde só sim/não e nota)
@@ -278,6 +299,11 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
         raise FileNotFoundError(f"Música não encontrada: {music.path}")
     clips: list[ClipInfo] = []
     main = sources[0]
+    text_model = cfg.text_model or cfg.model
+    outro_text = t.outro.text.strip() if t.outro.enabled else ""
+    if t.layout == "ranking":
+        clips.append(_render_ranking(cfg, t, client, sources, [m for m, _ in pairs], clips_dir, music, outro_text, report, plan))
+        pairs = []
     for idx, (m, mb) in enumerate(pairs, 1):
         base_frac = (idx - 1) / max(1, len(pairs))
         start = m.start
@@ -288,7 +314,11 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
         end = start + dur
 
         transcription = None
-        if t.captions.enabled and not narration_on:
+        second_tr = None
+        if t.captions.enabled and not narration_on and seq:
+            # um vídeo toca de cada vez: cada um com a própria legenda
+            transcription, second_tr = sources[0].transcription, sources[1].transcription
+        elif t.captions.enabled and not narration_on:
             transcription = sources[audio_idx].transcription
             if comparison and audio_idx == 1 and transcription is not None:
                 # a legenda do vídeo de baixo precisa do tempo dele, deslocado para o de cima
@@ -303,6 +333,16 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
             narr_text, narr_wav, end, transcription = _make_narration(
                 cfg, t, client, sources, m, mb, start, end, idx, clips_dir, report, base_frac)
 
+        hook_text = ""
+        if t.hook.enabled:
+            hook_text = cfg.title_text.strip() or t.hook.text.strip()
+            if not hook_text and t.hook.auto:
+                report("render", base_frac, f"Escrevendo o título do clipe {idx}…")
+                about = m.reason if mb is None else ""
+                names = (t.labels.top_text, t.labels.bottom_text) if comparison and t.labels.enabled else None
+                hook_text = write_hook(client, text_model, cfg.context, about, comparison, names)
+                logger.info("Título do clipe %d: %s", idx, hook_text)
+
         report("render", base_frac, f"Renderizando o Short {idx}/{len(pairs)}…")
         out = clips_dir / f"short_{idx:02d}_{start:.0f}-{end:.0f}.mp4"
         render_clip(
@@ -310,6 +350,7 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
             transcription=transcription,
             second=SecondVideo(sources[1].video, mb.start) if mb is not None else None,
             narration_wav=narr_wav, narration_delay=NARRATION_DELAY, music=music,
+            hook_text=hook_text, outro_text=outro_text, plan=plan, second_transcription=second_tr,
         )
         if narr_wav:
             narr_wav.unlink(missing_ok=True)
@@ -335,6 +376,82 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
                 s.video.unlink(missing_ok=True)
 
     return PipelineResult(video_path=main.video, clips=clips)
+
+
+def _render_ranking(cfg, t, client, sources, moments, clips_dir, music, outro_text, report,
+                    plan: EditPlan | None = None) -> ClipInfo:
+    """Um Short só com todos os momentos: lista numerada no topo, revelada do último ao 1º."""
+    main = sources[0]
+    n = len(moments)  # moments[0] = 1º lugar
+    rk = t.ranking
+    report("render", 0.02, "Dando nome a cada momento do ranking…")
+    names = write_item_titles(client, cfg.text_model or cfg.model, cfg.context, [m.reason for m in moments])
+    for i, (m, name) in enumerate(zip(moments, names), 1):
+        logger.info("Ranking %d: %s (%.0fs, nota %.1f)", i, name, m.start, m.score)
+    t = t.model_copy(deep=True)
+    if cfg.title_text.strip():
+        t.ranking.title = cfg.title_text.strip()
+    # "TOP 5" escrito à mão mas a IA achou 3? Ajusta o número para não prometer o que não tem.
+    t.ranking.title = re.sub(r"(?i)\b(top)\s*\d+", lambda mt: f"{mt.group(1)} {n}", t.ranking.title)
+    order = list(range(n - 1, -1, -1)) if rk.order == "countdown" else list(range(n))
+    parts: list[Path] = []
+    first_start = moments[order[0]].start
+    narrations: list[str] = []
+    for k, idx in enumerate(order):
+        m = moments[idx]
+        frac = k / n
+        start = m.start
+        end = min(m.end, start + rk.clip_seconds, main.duration)
+        end = max(end, min(main.duration, start + min(3.0, rk.clip_seconds)))
+        transcription = main.transcription if t.captions.enabled and not t.narration.enabled else None
+        narr_wav = None
+        if t.narration.enabled:
+            report("render", frac, f"Escrevendo a narração do {idx + 1}º lugar…")
+            text, narr_wav, end, transcription = _make_narration(
+                cfg, t, client, sources, m, None, start, end, k + 1, clips_dir, report, frac)
+            if text:
+                narrations.append(f"{idx + 1}º: {text}")
+        report("render", frac, f"Montando o {idx + 1}º lugar ({k + 1}/{n})…")
+        part = clips_dir / f"_rank_{k:02d}.mp4"
+        render_clip(
+            video_path=main.video, output_path=part, start=start, end=end, template=t, transcription=transcription,
+            narration_wav=narr_wav, narration_delay=NARRATION_DELAY,
+            rank=RankState(items=names, current=idx, revealed=set(order[:k])),
+            outro_text=outro_text if k == n - 1 else "", fade_audio=False,
+            plan=EditPlan(speed=plan.speed, original_audio=plan.original_audio,
+                          end_freeze=plan.end_freeze if k == n - 1 else 0) if plan else None,
+        )
+        if narr_wav:
+            narr_wav.unlink(missing_ok=True)
+        parts.append(part)
+
+    report("render", 0.96, "Juntando os momentos…")
+    out = clips_dir / f"ranking_top{n}_{first_start:.0f}.mp4"
+    lst = clips_dir / "_rank_list.txt"
+    lst.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
+    total = sum(video_duration(p) for p in parts)
+    cmd = [find_ffmpeg(), "-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", str(lst)]
+    fade = f"afade=t=out:st={max(0.0, total - 0.8):.2f}:d=0.8"
+    if music:
+        cmd += ["-stream_loop", "-1", "-i", str(music.path), "-filter_complex",
+                f"[1:a]aresample=48000,atrim=0:{total:.2f},volume={music.volume:.2f}[m];"
+                f"[0:a][m]amix=inputs=2:duration=first:normalize=0,{fade}[a]",
+                "-map", "0:v", "-map", "[a]"]
+    else:
+        cmd += ["-af", fade, "-map", "0:v", "-map", "0:a"]
+    cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", f"{total:.2f}", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+    for p in parts:
+        p.unlink(missing_ok=True)
+    lst.unlink(missing_ok=True)
+    if r.returncode != 0:
+        raise RuntimeError("ffmpeg falhou ao juntar o ranking: " + " | ".join(r.stderr.strip().splitlines()[-4:]))
+    logger.info("Ranking salvo: %s", out)
+    thumb = make_thumbnail(out, out.with_suffix(".jpg"), at=min(1.5, total / 2))
+    listing = " · ".join(f"{i + 1}. {name}" for i, name in enumerate(names))
+    return ClipInfo(file=out.name, thumbnail=thumb.name if thumb else None, start=round(first_start, 2),
+                    end=round(first_start + total, 2), score=round(sum(m.score for m in moments) / n, 1),
+                    reason=listing, narration=" ".join(narrations) or None)
 
 
 def _snap_to_shots(sugs: list[ClipSuggestion], cuts: list[float], duration: float,

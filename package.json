@@ -10,7 +10,7 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dist": "electron-vite build && electron-builder --win"
+    "dist": "node scripts/fetch-vcredist.mjs && electron-vite build && electron-builder --win"
   },
   "build": {
     "appId": "com.clipcraft.app",
@@ -23,11 +23,16 @@
     ],
     "extraResources": [
       {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      },
+      {
         "from": "clipcraft",
         "to": "backend/clipcraft",
         "filter": [
           "**/*.py",
-          "fonts/**"
+          "fonts/**",
+          "help/**"
         ]
       },
       {
@@ -37,10 +42,25 @@
       {
         "from": "requirements.txt",
         "to": "backend/requirements.txt"
+      },
+      {
+        "from": "requirements.txt",
+        "to": "backend/requirements.txt"
       }
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "include": "build/installer.nsh",
+      "createDesktopShortcut": true,
+      "shortcutName": "ClipCraft",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     }
   },
   "devDependencies": {

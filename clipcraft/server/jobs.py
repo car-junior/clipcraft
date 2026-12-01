@@ -43,6 +43,8 @@ class JobOptions:
     search_mode: str = "auto"  # auto | speech | visual | both
     top_label: str = ""
     bottom_label: str = ""
+    title_text: str = ""  # título na tela (vazio = a IA escreve, se o template pedir)
+    instruction: str = ""  # instrução de edição livre (vira um EditPlan)
 
 
 @dataclass
@@ -250,6 +252,8 @@ class JobManager:
                 search_mode=o.get("search_mode", "auto"),
                 top_label=o.get("top_label", ""),
                 bottom_label=o.get("bottom_label", ""),
+                title_text=o.get("title_text", ""),
+                instruction=o.get("instruction", ""),
                 keep_video=settings.keep_source_video,
                 cancel_event=self._cancel.setdefault(job.id, threading.Event()),
             )

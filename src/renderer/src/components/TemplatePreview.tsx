@@ -6,25 +6,51 @@ import { cx } from './ui'
 const OUT_W = 1080
 const OUT_H = 1920
 const px = (v: number) => `${(v * 100) / OUT_W}cqw` // tamanho do Short -> tamanho na prévia
+const py = (v: number) => `${(v * 100) / OUT_H}%` // posição vertical do Short -> % da prévia
+
+export type Moment = 'start' | 'middle' | 'end'
+
+/** "gameplay_tela_cheia" -> "Gameplay tela cheia" (o nome do arquivo continua sendo o id). */
+export function prettyName(name: string): string {
+  const t = name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trimStart()
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+
+/** Nome digitado -> id de arquivo seguro ("Cortes do Canal" -> "cortes_do_canal"). */
+export function slugify(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60)
+}
 
 export const LAYOUTS: { id: Layout; name: string; short: string; text: string }[] = [
   {
     id: 'fullscreen',
     name: 'Tela cheia',
     short: 'Gameplay ocupando a tela toda',
-    text: 'O vídeo ocupa o Short inteiro. Ótimo para gameplay com narração e legenda embaixo.'
+    text: 'O vídeo ocupa o Short inteiro. Ótimo para gameplay com narração, título de abertura e legenda.'
   },
   {
     id: 'stream_gameplay',
     name: 'Live + gameplay',
     short: 'Câmera em cima, jogo embaixo',
-    text: 'Do mesmo vídeo da live: a câmera do streamer vai para cima e o jogo para baixo.'
+    text: 'Do mesmo vídeo da live: a câmera do streamer vai para cima, o jogo para baixo e a fala vira legenda na divisória.'
   },
   {
     id: 'comparison',
     name: 'Comparação',
     short: 'Um vídeo em cima, outro embaixo',
-    text: 'Dois vídeos empilhados (ex.: GTA 5 × GTA 6). A IA acha o mesmo tipo de momento nos dois.'
+    text: 'Dois vídeos empilhados com selo VS (ex.: GTA 5 × GTA 6). A IA acha o mesmo tipo de momento nos dois.'
+  },
+  {
+    id: 'ranking',
+    name: 'Ranking',
+    short: 'Top 5 num Short só',
+    text: 'Os melhores momentos num Short só, com a lista numerada no topo revelada do último ao 1º lugar.'
   }
 ]
 
@@ -103,23 +129,60 @@ function Placeholder({ label, tone, fit }: { label: string; tone: 'game' | 'cam'
     <div className={cx('absolute inset-0 bg-gradient-to-br', bg)}>
       <div className="absolute inset-0 opacity-30 [background:radial-gradient(circle_at_25%_65%,#fde047_0,transparent_22%),radial-gradient(circle_at_75%_35%,#fb7185_0,transparent_18%)]" />
       {fit === 'blur' && <div className="absolute inset-x-0 top-1/2 aspect-video -translate-y-1/2 border-y-2 border-white/40 bg-black/20" />}
-      <span className="absolute inset-0 grid place-items-center font-black tracking-wider text-white/85" style={{ fontSize: px(70) }}>
-        {label}
-      </span>
+      {label && (
+        <span className="absolute inset-0 grid place-items-center font-black tracking-wider text-white/85" style={{ fontSize: px(70) }}>
+          {label}
+        </span>
+      )}
     </div>
   )
 }
 
 const SAMPLE_WORDS = ['OLHA', 'ESSE', 'CARRO', 'VOANDO']
+const RANK_COLORS = ['#FACC15', '#E5E7EB', '#F97316']
+const SAMPLE_ITEMS = ['DRIBLE DA VACA', 'CANETA NO ZAGUEIRO', 'CHAPÉU E GOL', 'LAMBRETA', 'ELÁSTICO']
+const TOP_SAFE = 110
 
-/** Prévia 9:16 do Short que o template vai gerar. */
+/** Mesma conta do backend (overlays.ranking_geometry). */
+export function rankingGeometry(t: Template, n: number): { yList: number; step: number; yVideo: number } {
+  const r = t.ranking
+  const title = r.title.replace('{n}', String(n))
+  const lines = Math.max(1, Math.ceil((title.replace(/\*/g, '').length * r.title_size * 0.66) / (OUT_W - 120)))
+  const yList = TOP_SAFE + Math.floor(lines * r.title_size * 1.2) + 24
+  const step = Math.floor(r.item_size * 1.36)
+  return { yList, step, yVideo: Math.round((yList + n * step + 24) / 2) * 2 }
+}
+
+/** 'TOP *MELHORES*' → palavra entre * na cor de destaque */
+function Emph({ text, color, accent }: { text: string; color: string; accent: string }) {
+  return (
+    <>
+      {text.split('*').map((part, i) => (
+        <span key={i} style={{ color: i % 2 ? accent : color }}>
+          {part}
+        </span>
+      ))}
+    </>
+  )
+}
+
+const outline = (w: number, color = '#000'): CSSProperties => ({
+  WebkitTextStroke: `${(w * 100) / OUT_W}cqw ${color}`,
+  paintOrder: 'stroke fill'
+})
+
+
+/** Prévia 9:16 do Short que o template vai gerar (mesmas posições do renderizador). */
 export function ShortPreview({
   t,
   sample,
   secondSample,
   className,
   badges = false,
-  music = false
+  music = false,
+  hookText,
+  moment = 'middle',
+  bare = false
 }: {
   t: Template
   sample?: string | null
@@ -127,24 +190,84 @@ export function ShortPreview({
   className?: string
   badges?: boolean
   music?: boolean
+  hookText?: string
+  /** Começo mostra o título de abertura; meio, a legenda; final, a pergunta. */
+  moment?: Moment
+  /** Miniatura: sem textos de exemplo. */
+  bare?: boolean
 }) {
-  const topPct = t.layout === 'fullscreen' ? 100 : t.split * 100
+  const stacked = t.layout === 'comparison' || t.layout === 'stream_gameplay'
+  const rankN = 5
+  const geo = t.layout === 'ranking' ? rankingGeometry(t, rankN) : null
+  const topPx = geo ? geo.yVideo : stacked ? Math.round((OUT_H * t.split) / 2) * 2 : OUT_H
+  const topPct = (topPx * 100) / OUT_H
   const c = t.captions
-  const stroke = Math.max(1, c.outline_width * 0.6)
+  const F = `"${c.font_name}", "Arial Black", sans-serif`
+  const lb = t.labels
+  const vsOn = t.layout === 'comparison' && t.vs.enabled
   const capStyle: CSSProperties = {
     fontFamily: `"${c.font_name}", "Arial Black", sans-serif`,
     fontSize: px(c.font_size),
     fontWeight: 900,
     lineHeight: 1.15,
-    WebkitTextStroke: c.outline_width ? `${(stroke * 100) / OUT_W}cqw ${c.outline_color}` : undefined,
-    paintOrder: 'stroke fill'
+    ...(c.box
+      ? {
+          background: `${c.box_color}${Math.round(c.box_opacity * 255)
+            .toString(16)
+            .padStart(2, '0')}`,
+          padding: `${px(6)} ${px(16)}`,
+          borderRadius: px(6),
+          boxDecorationBreak: 'clone',
+          WebkitBoxDecorationBreak: 'clone'
+        }
+      : c.outline_width
+        ? outline(Math.max(1, c.outline_width * 1.6), c.outline_color)
+        : {})
   }
-  const capPos: CSSProperties =
-    c.position === 'top' ? { top: '12%' } : c.position === 'center' ? { top: '50%', transform: 'translateY(-50%)' } : { bottom: '18%' }
+  let capPos: CSSProperties
+  if (c.position === 'top') capPos = { top: '12%' }
+  else if (c.position === 'center') capPos = { top: '50%', transform: 'translateY(-50%)' }
+  else if (c.position === 'split') capPos = { top: stacked ? py(topPx + (vsOn ? 190 : 0)) : '62%', transform: 'translateY(-50%)' }
+  else capPos = { bottom: '18%' }
   const word = (w: string) => (c.uppercase ? w : w.toLowerCase())
   const alpha = Math.round(t.channel.bg_opacity * 255)
     .toString(16)
     .padStart(2, '0')
+  const accent = (which: 'top' | 'bottom') => (which === 'top' ? lb.top_color : lb.bottom_color) || lb.bg_color
+  const hook =
+    !bare && moment === 'start' && t.layout !== 'ranking' && t.hook.enabled ? hookText || t.hook.text || (t.hook.auto ? 'SEU TÍTULO AQUI' : '') : ''
+  const outro = !bare && moment === 'end' && t.outro.enabled ? t.outro.text : ''
+  const showCaption = !bare && c.enabled && moment === 'middle'
+  const cardTop =
+    t.layout === 'comparison' ? topPx - 170 : t.layout === 'stream_gameplay' ? topPx - 230 : t.layout === 'ranking' ? OUT_H * 0.78 : OUT_H * 0.3
+
+  const label = (text: string, which: 'top' | 'bottom', style: CSSProperties) =>
+    text.trim() ? (
+      <span
+        key={which}
+        className="absolute whitespace-nowrap font-black uppercase leading-none"
+        style={{
+          fontFamily: F,
+          ...(lb.style === 'tag'
+            ? {
+                fontSize: px(lb.font_size),
+                color: lb.color,
+                background: accent(which),
+                padding: `${px(10)} ${px(16)}`,
+                borderRadius: px(6)
+              }
+            : { fontSize: px(lb.font_size * 1.3), color: accent(which), ...outline(12) }),
+          ...style
+        }}
+      >
+        {text}
+      </span>
+    ) : null
+  const place = (fromBottom: boolean, y: number): CSSProperties => {
+    const v: CSSProperties = fromBottom ? { bottom: `${100 - (y * 100) / OUT_H}%` } : { top: py(y) }
+    if (lb.position === 'center') return { ...v, left: '50%', transform: 'translateX(-50%)' }
+    return lb.position === 'right' ? { ...v, right: px(40) } : { ...v, left: px(40) }
+  }
 
   return (
     <div
@@ -153,6 +276,19 @@ export function ShortPreview({
     >
       {t.layout === 'fullscreen' && (
         <CropView src={sample} region={t.game_region} fit={t.fit} fallback={<Placeholder label="GAMEPLAY" tone="game" fit={t.fit} />} />
+      )}
+      {geo && (
+        <>
+          <div className="absolute inset-0 [filter:blur(10px)_brightness(0.55)]">
+            <CropView src={sample} region={t.game_region} fit="fill" fallback={<Placeholder label="" tone="game" />} />
+          </div>
+          <div
+            className="absolute inset-x-0"
+            style={{ top: py(geo.yVideo), height: py(Math.min(OUT_H * 0.5, OUT_H - geo.yVideo - OUT_H * 0.12)) }}
+          >
+            <CropView src={sample} region={t.game_region} fit={t.fit} fallback={<Placeholder label="MOMENTO" tone="b" />} />
+          </div>
+        </>
       )}
       {t.layout === 'stream_gameplay' && (
         <>
@@ -167,88 +303,147 @@ export function ShortPreview({
       {t.layout === 'comparison' && (
         <>
           <div className="absolute inset-x-0 top-0" style={{ height: `${topPct}%` }}>
-            <CropView src={sample} region={FULL} fit={t.fit} fallback={<Placeholder label="VÍDEO 1" tone="game" />} />
+            <CropView src={sample} region={FULL} fit={t.fit} fallback={<Placeholder label="" tone="game" />} />
           </div>
           <div className="absolute inset-x-0 bottom-0" style={{ height: `${100 - topPct}%` }}>
-            <CropView src={secondSample} region={FULL} fit={t.fit} fallback={<Placeholder label="VÍDEO 2" tone="b" />} />
+            <CropView src={secondSample} region={FULL} fit={t.fit} fallback={<Placeholder label="" tone="b" />} />
           </div>
         </>
       )}
 
-      {t.layout !== 'fullscreen' && t.divider && (
-        <div className="absolute inset-x-0" style={{ top: `calc(${topPct}% - ${px(4)})`, height: px(8), background: t.divider_color }} />
+      {stacked && t.divider && (
+        <div
+          className="absolute inset-x-0"
+          style={{
+            top: `calc(${topPct}% - ${px(Math.max(2, t.divider_width) / 2)})`,
+            height: px(Math.max(2, t.divider_width)),
+            background: t.divider_color
+          }}
+        />
       )}
 
-      {t.layout === 'comparison' &&
-        t.labels.enabled &&
-        (
-          [
-            [t.labels.top_text, 0],
-            [t.labels.bottom_text, topPct]
-          ] as const
-        ).map(([text, top]) =>
-          text.trim() ? (
-            <span
-              key={top}
-              className="absolute font-black"
-              style={{
-                left: px(40),
-                top: `calc(${top}% + ${px(40)})`,
-                fontSize: px(t.labels.font_size),
-                color: t.labels.color,
-                background: t.labels.bg_color,
-                padding: `${px(8)} ${px(18)}`,
-                borderRadius: px(10),
-                fontFamily: `"${c.font_name}", sans-serif`
-              }}
-            >
-              {text}
-            </span>
-          ) : null
-        )}
+      {/* Nomes de cada lado / do streamer */}
+      {lb.enabled && t.layout === 'comparison' && (
+        <>
+          {label(lb.top_text, 'top', place(false, TOP_SAFE))}
+          {label(lb.bottom_text, 'bottom', place(false, topPx + 40 + (vsOn && lb.position === 'center' ? 90 : 0)))}
+        </>
+      )}
+      {lb.enabled && t.layout === 'stream_gameplay' && (
+        <>
+          {label(lb.top_text, 'top', place(true, topPx - (c.enabled && c.position === 'split' ? c.font_size * 0.6 + 24 + 14 : 30)))}
+          {label(lb.bottom_text, 'bottom', place(false, topPx + 30))}
+        </>
+      )}
 
+      {/* Selo VS */}
+      {vsOn && t.vs.text.trim() && (
+        <span
+          className="absolute left-1/2 whitespace-nowrap font-black"
+          style={{
+            top: `${topPct}%`,
+            transform: `translate(-50%, -50%)${t.vs.tilt ? ' rotate(-6deg)' : ''}`,
+            fontFamily: F,
+            fontSize: px(t.vs.font_size),
+            lineHeight: 1,
+            color: t.vs.color,
+            ...outline(20, t.vs.outline_color),
+            filter: 'drop-shadow(0 4px 6px rgba(0,0,0,.6))'
+          }}
+        >
+          {t.vs.text}
+        </span>
+      )}
+
+      {/* Ranking */}
+      {geo && (
+        <>
+          <div
+            className="absolute inset-x-[5%] text-center font-black uppercase leading-[1.2]"
+            style={{ top: py(TOP_SAFE), fontSize: px(t.ranking.title_size), fontFamily: F, ...outline(12) }}
+          >
+            <Emph text={t.ranking.title.replace('{n}', String(rankN))} color={t.ranking.title_color} accent={t.ranking.accent_color} />
+          </div>
+          {SAMPLE_ITEMS.map((it, i) => (
+            <div
+              key={i}
+              className="absolute whitespace-nowrap font-black"
+              style={{ left: px(60), top: py(geo.yList + i * geo.step), fontSize: px(t.ranking.item_size), fontFamily: F, ...outline(9) }}
+            >
+              <span style={{ color: RANK_COLORS[i] ?? t.ranking.item_color }}>{i + 1}.</span>{' '}
+              {i >= 2 && <span style={{ color: t.ranking.item_color, opacity: i === 2 ? 1 : 0.55 }}>{it}</span>}
+            </div>
+          ))}
+        </>
+      )}
+
+      {/* @ do canal */}
       {t.channel.enabled && t.channel.text.trim() && (
         <span
-          className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap font-bold"
+          className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap font-black"
           style={{
-            ...(t.channel.position === 'top'
-              ? { top: `${((t.layout === 'comparison' && t.labels.enabled ? 150 : 70) * 100) / OUT_H}%` }
-              : { bottom: `${(90 * 100) / OUT_H}%` }),
+            ...(t.channel.position === 'top' && t.layout !== 'ranking'
+              ? { top: py(t.layout === 'comparison' ? 60 : TOP_SAFE) }
+              : { bottom: '13%' }),
             fontSize: px(t.channel.font_size),
             color: t.channel.color,
+            opacity: t.channel.bg_opacity > 0 ? 1 : 0.82,
             background: t.channel.bg_opacity > 0 ? `${t.channel.bg_color}${alpha}` : undefined,
-            padding: `${px(10)} ${px(18)}`,
+            padding: t.channel.bg_opacity > 0 ? `${px(8)} ${px(16)}` : undefined,
             borderRadius: px(8),
-            fontFamily: `"${c.font_name}", sans-serif`
+            fontFamily: F,
+            ...(t.channel.bg_opacity > 0 ? {} : outline(5))
           }}
         >
           {t.channel.text}
         </span>
       )}
 
-      {c.enabled && (
+      {/* Título de abertura / pergunta final */}
+      {(hook || outro) && (
+        <span
+          className="absolute left-1/2 max-w-[78%] -translate-x-1/2 -translate-y-1/2 text-center font-black uppercase leading-tight"
+          style={{
+            top: py(cardTop),
+            fontFamily: F,
+            fontSize: px((hook ? t.hook : t.outro).font_size),
+            color: (hook ? t.hook : t.outro).color,
+            background: (hook ? t.hook : t.outro).bg_color,
+            padding: `${px(14)} ${px(22)}`,
+            borderRadius: px(6)
+          }}
+        >
+          {hook || outro}
+        </span>
+      )}
+
+      {showCaption && (
         <div className="absolute inset-x-[6%] text-center" style={capPos}>
           <span style={capStyle}>
             {c.mode === 'word' ? (
-              SAMPLE_WORDS.map((w, i) => (
+              SAMPLE_WORDS.slice(0, c.max_lines > 1 ? 4 : 2).map((w, i) => (
                 <span key={w}>
                   <span
                     style={{
-                      color: i === 2 ? c.highlight_color : c.font_color,
+                      color: i === 1 ? c.highlight_color : c.font_color,
                       display: 'inline-block',
-                      transform: i === 2 ? `scale(${c.active_scale})` : undefined
+                      transform: i === 1 ? `scale(${c.active_scale})` : undefined
                     }}
                   >
                     {word(w)}
                   </span>
-                  {i === 1 ? <br /> : ' '}
+                  {i === 1 && c.max_lines > 1 ? <br /> : ' '}
                 </span>
               ))
             ) : (
               <span style={{ color: c.font_color }}>
                 {word('OLHA ESSE')}
-                <br />
-                {word('CARRO VOANDO')}
+                {c.max_lines > 1 && (
+                  <>
+                    <br />
+                    {word('CARRO VOANDO')}
+                  </>
+                )}
               </span>
             )}
           </span>
@@ -282,19 +477,42 @@ export function LayoutIcon({ layout, className }: { layout: Layout; className?: 
       {layout === 'fullscreen' && <div className="absolute inset-0 bg-gradient-to-br from-sky-600 to-violet-800" />}
       {layout === 'stream_gameplay' && (
         <>
-          <div className="absolute inset-x-0 top-0 h-[40%] bg-gradient-to-br from-rose-500 to-purple-700" />
-          <div className="absolute inset-x-0 bottom-0 h-[60%] bg-gradient-to-br from-sky-600 to-violet-800" />
+          <div className="absolute inset-x-0 top-0 h-[42%] bg-gradient-to-br from-rose-500 to-purple-700" />
+          <div className="absolute inset-x-0 bottom-0 h-[58%] bg-gradient-to-br from-sky-600 to-violet-800" />
+          <div className="absolute left-[8%] top-[34%] h-[4%] w-[34%] rounded-sm bg-purple-500" />
         </>
       )}
       {layout === 'comparison' && (
         <>
           <div className="absolute inset-x-0 top-0 h-1/2 bg-gradient-to-br from-sky-600 to-violet-800" />
           <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-br from-emerald-500 to-cyan-700" />
+          <div className="absolute inset-x-0 top-[49.5%] h-[1%] bg-white" />
+          <div className="absolute left-1/2 top-1/2 h-[9%] w-[34%] -translate-x-1/2 -translate-y-1/2 -rotate-6 rounded-sm bg-red-500" />
         </>
       )}
-      {layout !== 'fullscreen' && <div className="absolute inset-x-0 h-[2%] bg-white" style={{ top: layout === 'comparison' ? '49%' : '39%' }} />}
-      <div className="absolute inset-x-[15%] bottom-[16%] h-[5%] rounded-sm bg-white/90" />
-      <div className="absolute inset-x-[30%] bottom-[10%] h-[4%] rounded-sm bg-yellow-300/90" />
+      {layout === 'ranking' && (
+        <>
+          <div className="absolute inset-0 bg-gradient-to-br from-sky-950 to-violet-950" />
+          <div className="absolute inset-x-0 top-[40%] h-[42%] bg-gradient-to-br from-sky-600 to-violet-800" />
+          <div className="absolute inset-x-[14%] top-[7%] h-[5%] rounded-sm bg-white/90" />
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div
+              key={i}
+              className={cx(
+                'absolute left-[10%] h-[3%] rounded-sm',
+                i === 0 ? 'bg-yellow-300' : i === 1 ? 'bg-zinc-200' : i === 2 ? 'bg-orange-400' : 'bg-white/60'
+              )}
+              style={{ top: `${16 + i * 4.4}%`, width: `${50 - i * 5}%` }}
+            />
+          ))}
+        </>
+      )}
+      {layout !== 'ranking' && (
+        <>
+          <div className="absolute inset-x-[15%] bottom-[16%] h-[5%] rounded-sm bg-white/90" />
+          <div className="absolute inset-x-[30%] bottom-[10%] h-[4%] rounded-sm bg-yellow-300/90" />
+        </>
+      )}
     </div>
   )
 }

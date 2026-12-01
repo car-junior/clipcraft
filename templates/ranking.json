@@ -1,0 +1,126 @@
+{
+  "name": "ranking",
+  "description": "Os melhores momentos num Short só, com a lista numerada no topo revelada do último ao 1º.",
+  "layout": "ranking",
+  "fit": "fill",
+  "split": 0.5,
+  "camera_region": {
+    "x": 0.0,
+    "y": 0.0,
+    "w": 0.3,
+    "h": 0.3
+  },
+  "game_region": {
+    "x": 0.0,
+    "y": 0.0,
+    "w": 1.0,
+    "h": 1.0
+  },
+  "divider": true,
+  "divider_color": "#FFFFFF",
+  "divider_width": 6,
+  "labels": {
+    "enabled": true,
+    "top_text": "VÍDEO 1",
+    "bottom_text": "VÍDEO 2",
+    "font_size": 56,
+    "color": "#FFFFFF",
+    "bg_color": "#8B5CF6",
+    "top_color": "#8B5CF6",
+    "bottom_color": "#8B5CF6",
+    "style": "tag",
+    "position": "left"
+  },
+  "vs": {
+    "enabled": true,
+    "text": "VS",
+    "font_size": 130,
+    "color": "#FFFFFF",
+    "outline_color": "#EF4444",
+    "tilt": true
+  },
+  "audio_source": "top",
+  "hook": {
+    "enabled": false,
+    "text": "",
+    "auto": false,
+    "duration": 3.0,
+    "font_size": 60,
+    "color": "#111111",
+    "bg_color": "#FFFFFF"
+  },
+  "outro": {
+    "enabled": true,
+    "text": "CONCORDA COM O TOP 1?",
+    "auto": false,
+    "duration": 2.5,
+    "font_size": 60,
+    "color": "#111111",
+    "bg_color": "#FFFFFF"
+  },
+  "ranking": {
+    "title": "TOP {n} *MELHORES* MOMENTOS",
+    "title_size": 108,
+    "title_color": "#FFFFFF",
+    "accent_color": "#22C55E",
+    "item_size": 60,
+    "item_color": "#FFFFFF",
+    "order": "countdown",
+    "clip_seconds": 7.0
+  },
+  "channel": {
+    "enabled": true,
+    "text": "@seu_canal",
+    "position": "bottom",
+    "font_size": 34,
+    "color": "#FFFFFF",
+    "bg_color": "#000000",
+    "bg_opacity": 0.0
+  },
+  "captions": {
+    "enabled": true,
+    "mode": "word",
+    "font_name": "Poppins Black",
+    "font_file": null,
+    "font_size": 100,
+    "font_color": "#FFFFFF",
+    "outline_color": "#000000",
+    "outline_width": 7,
+    "highlight_color": "#FACC15",
+    "position": "bottom",
+    "max_chars_per_line": 14,
+    "max_lines": 1,
+    "uppercase": true,
+    "active_scale": 1.12,
+    "animation": true,
+    "box": false,
+    "box_color": "#000000",
+    "box_opacity": 0.75,
+    "preset": "viral"
+  },
+  "narration": {
+    "enabled": false,
+    "voice": "pt_BR-faber-medium",
+    "speed": 1.05,
+    "tone": "empolgado",
+    "volume": 1.0,
+    "original_volume": 0.25
+  },
+  "sample_video": null,
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "video_codec": "libx264",
+    "video_bitrate": null,
+    "audio_codec": "aac",
+    "preset": "fast",
+    "crf": 21
+  },
+  "overlays": [],
+  "extra_filters": [],
+  "min_clip_duration": 4.0,
+  "max_clip_duration": 15.0,
+  "whisper_model": "base",
+  "whisper_language": null
+}

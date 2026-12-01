@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
+import { useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { Loader2 } from 'lucide-react'
 
 export function cx(...c: (string | false | null | undefined)[]): string {
@@ -32,7 +32,7 @@ export function Button({
         size === 'md' && 'h-10 px-4 text-sm',
         size === 'lg' && 'h-12 px-6 text-base',
         variant === 'primary' &&
-          'bg-gradient-to-r from-accent to-accent-2 text-white shadow-lg shadow-accent/20 hover:brightness-110',
+          'bg-gradient-to-r from-[#7c3aed] to-[#c026d3] text-white shadow-lg shadow-accent/20 hover:brightness-110 disabled:from-[#3a3f4d] disabled:to-[#3a3f4d] disabled:shadow-none disabled:opacity-100 disabled:text-white/60',
         variant === 'secondary' && 'bg-panel-2 border border-line hover:bg-line/60',
         variant === 'ghost' && 'hover:bg-panel-2 text-muted hover:text-white',
         variant === 'danger' && 'bg-red-500/10 text-red-300 border border-red-500/30 hover:bg-red-500/20',
@@ -60,12 +60,13 @@ export function Field({
   children: ReactNode
   className?: string
 }) {
+  // div (e não <label>): um <label> repassa o clique ao primeiro botão de dentro e mudava opções sozinho
   return (
-    <label className={cx('block space-y-1.5', className)}>
-      <span className="text-sm font-medium text-white/90">{label}</span>
+    <div role="group" aria-label={label} className={cx('block space-y-1.5', className)}>
+      <div className="text-sm font-medium text-white/90">{label}</div>
       {children}
-      {hint && <span className="block text-xs text-muted">{hint}</span>}
-    </label>
+      {hint && <div className="text-xs text-muted">{hint}</div>}
+    </div>
   )
 }
 
@@ -76,7 +77,7 @@ export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cx(inputCls, props.className)} />
 }
 
-export function TextArea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function TextArea(props: TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: Ref<HTMLTextAreaElement> }) {
   return <textarea {...props} className={cx(inputCls, 'resize-none', props.className)} />
 }
 
@@ -86,7 +87,13 @@ export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
 
 export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange(v: boolean): void; label: string; hint?: string }) {
   return (
-    <button type="button" onClick={() => onChange(!checked)} className="flex w-full items-start gap-3 text-left">
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className="flex w-full items-start gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-accent"
+    >
       <span
         className={cx(
           'mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition',
@@ -181,6 +188,100 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
         {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ diálogo de confirmação do app
+interface ConfirmOpts {
+  title: string
+  text?: ReactNode
+  ok: string
+  cancel?: string
+  danger?: boolean
+  /** terceiro botão opcional (ex.: "Descartar") */
+  alt?: string
+}
+type ConfirmResult = 'ok' | 'alt' | 'cancel'
+let openConfirm: ((o: ConfirmOpts) => Promise<ConfirmResult>) | null = null
+
+/** Pergunta com o diálogo do app. Devolve 'ok', 'alt' ou 'cancel'. */
+export function ask(o: ConfirmOpts): Promise<ConfirmResult> {
+  return openConfirm ? openConfirm(o) : Promise.resolve(window.confirm(o.title) ? 'ok' : 'cancel')
+}
+
+export async function confirmAction(o: ConfirmOpts): Promise<boolean> {
+  return (await ask(o)) === 'ok'
+}
+
+export function ConfirmHost() {
+  const [state, setState] = useState<{ o: ConfirmOpts; done(r: ConfirmResult): void } | null>(null)
+  useEffect(() => {
+    openConfirm = (o) => new Promise((done) => setState({ o, done }))
+    return () => {
+      openConfirm = null
+    }
+  }, [])
+  useEffect(() => {
+    if (!state) return
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && close('cancel')
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+  if (!state) return null
+  const close = (r: ConfirmResult) => {
+    state.done(r)
+    setState(null)
+  }
+  const { o } = state
+  return (
+    <div className="fixed inset-0 z-[60] grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onClick={() => close('cancel')}>
+      <div role="alertdialog" aria-modal="true" aria-label={o.title} className="w-full max-w-sm rounded-2xl border border-line bg-panel p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <h2 className="text-base font-semibold">{o.title}</h2>
+        {o.text && <div className="mt-2 text-sm text-muted">{o.text}</div>}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={() => close('cancel')}>
+            {o.cancel ?? 'Cancelar'}
+          </Button>
+          {o.alt && (
+            <Button variant="secondary" onClick={() => close('alt')}>
+              {o.alt}
+            </Button>
+          )}
+          <Button autoFocus variant={o.danger ? 'danger' : 'primary'} onClick={() => close('ok')}>
+            {o.ok}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Escolha em botões lado a lado (um só padrão de seleção no app). */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange
+}: {
+  value: T
+  options: readonly (readonly [NoInfer<T>, ReactNode])[]
+  onChange(v: NoInfer<T>): void
+}) {
+  return (
+    <div className="inline-flex flex-wrap gap-1 rounded-xl border border-line bg-panel p-1">
+      {options.map(([v, label]) => (
+        <button
+          key={v}
+          aria-pressed={value === v}
+          onClick={() => onChange(v)}
+          className={cx(
+            'rounded-lg px-3 py-1.5 text-sm transition focus-visible:outline-2 focus-visible:outline-accent',
+            value === v ? 'bg-accent/20 text-white' : 'text-muted hover:text-white'
+          )}
+        >
+          {label}
+        </button>
+      ))}
     </div>
   )
 }
