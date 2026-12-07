@@ -192,6 +192,7 @@ export interface Template {
   fit: 'fill' | 'blur'
   split: number
   camera_region: Region
+  camera_auto: boolean
   game_region: Region
   divider: boolean
   divider_color: string
@@ -429,6 +430,7 @@ export const api = {
   youtubeTest: () => req<{ ok: boolean; title?: string; error?: string }>('POST', '/api/youtube/test'),
   voices: () => req<Voice[]>('GET', '/api/voices'),
   fonts: () => req<FontInfo[]>('GET', '/api/fonts'),
+  detectCamera: (video: string) => req<{ found: boolean; region: Region | null; at: number }>('POST', '/api/camera/detect', { video, at: -1 }),
   instruction: (text: string, template: string) => req<EditPlan>('POST', '/api/instruction', { text, template }),
   help: () => req<{ title: string; body: string }[]>('GET', '/api/help'),
   ask: (question: string) =>

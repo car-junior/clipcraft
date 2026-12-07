@@ -177,6 +177,7 @@ function blank(layout: Layout, name: string): Template {
     fit: 'fill',
     split: stream ? 0.42 : 0.5,
     camera_region: { x: 0, y: 0, w: 0.28, h: 0.32 },
+    camera_auto: true,
     game_region: { x: 0, y: 0, w: 1, h: 1 },
     divider: comparison,
     divider_color: '#FFFFFF',
@@ -317,6 +318,7 @@ export function TemplatesPage() {
   const [picking, setPicking] = useState(false)
   const [tab, setTab] = useState<Tab>('estilo')
   const [moment, setMoment] = useState<Moment>('middle')
+  const [findingCam, setFindingCam] = useState(false)
   const [applyingAt, setApplyingAt] = useState(false)
   const [voices, setVoices] = useState<Voice[]>([])
   const [fontList, setFontList] = useState<FontInfo[]>([])
@@ -630,8 +632,42 @@ export function TemplatesPage() {
 
                   {draft.layout === 'stream_gameplay' && (
                     <>
-                      <Field label="Onde está a câmera do streamer no vídeo?">
+                      <Toggle
+                        checked={draft.camera_auto}
+                        onChange={(v) => set((t) => void (t.camera_auto = v))}
+                        label="Achar a câmera do streamer sozinho (recomendado)"
+                        hint="Em cada corte a IA procura onde está a câmera, mesmo que cada streamer coloque num canto diferente. Trecho sem câmera sai em tela cheia."
+                      />
+                      <Field
+                        label={draft.camera_auto ? 'Testar no vídeo de exemplo' : 'Onde está a câmera do streamer no vídeo?'}
+                        hint={draft.camera_auto ? 'Só para conferir: em cada corte a câmera é procurada de novo.' : undefined}
+                      >
                         <RegionPicker image={sample} region={draft.camera_region} onChange={(r) => set((t) => void (t.camera_region = r))} />
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            loading={findingCam}
+                            disabled={!draft.sample_video}
+                            onClick={async () => {
+                              if (!draft.sample_video) return
+                              setFindingCam(true)
+                              try {
+                                const r = await api.detectCamera(draft.sample_video)
+                                if (r.found && r.region) {
+                                  set((t) => void (t.camera_region = r.region!))
+                                  toast('Câmera encontrada', 'ok')
+                                } else toast('Não achei câmera de streamer nesse vídeo. Ele sairia em tela cheia.', 'info')
+                              } catch (e) {
+                                toast((e as Error).message, 'error')
+                              } finally {
+                                setFindingCam(false)
+                              }
+                            }}
+                          >
+                            {draft.camera_auto ? 'Ver onde a IA acha a câmera' : 'Achar a câmera para mim'}
+                          </Button>
+                          {!draft.sample_video && <span className="text-xs text-muted">Escolha um vídeo de exemplo (abaixo da prévia) para testar.</span>}
+                        </div>
                       </Field>
                       <Field label="Altura da câmera no Short" hint="Nos clipes de live mais vistos a câmera ocupa ~40% da tela.">
                         <Slider value={Math.round(draft.split * 100)} min={25} max={60} format={(v) => `${v}%`} onChange={(v) => set((t) => void (t.split = v / 100))} />

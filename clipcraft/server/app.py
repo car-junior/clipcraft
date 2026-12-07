@@ -246,6 +246,32 @@ def youtube_test():
         return {"ok": False, "error": str(_friendly(exc))[:400]}
 
 
+# ---------------- câmera do streamer ----------------
+class CameraIn(BaseModel):
+    video: str
+    at: float = -1  # segundo do vídeo (-1 = meio)
+
+
+@app.post("/api/camera/detect")
+def camera_detect(body: CameraIn):
+    """Acha a câmera do streamer num vídeo (para testar ou marcar no estilo)."""
+    from clipcraft.analyzer import get_client
+    from clipcraft.camfinder import find_camera
+    from clipcraft.utils import video_duration
+
+    p = Path(body.video)
+    if not p.exists():
+        raise HTTPException(404, "Vídeo não encontrado.")
+    s = load_settings()
+    if not s.base_url and (not setup_manager.ollama_running() or not s.vision_model):
+        raise HTTPException(400, "Ligue a IA em Ajustes para achar a câmera.")
+    dur = video_duration(p)
+    at = body.at if body.at >= 0 else dur / 2
+    client = get_client(s.api_key or "ollama", s.base_url or f"{setup_manager.OLLAMA_URL}/v1")
+    cam = find_camera(client, s.vision_model, p, max(0, at - 6), min(dur, at + 6))
+    return {"found": cam is not None, "region": cam.model_dump() if cam else None, "at": at}
+
+
 # ---------------- instrução de edição ----------------
 class InstructionIn(BaseModel):
     text: str = Field(max_length=600)

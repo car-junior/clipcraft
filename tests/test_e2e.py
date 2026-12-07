@@ -47,6 +47,8 @@ def start_mock_ai(port: int) -> None:
             s = float(m.group(1))
             # dois trechos separados (0–8 s e 16–20 s) para o ranking ter 2 momentos
             answer = json.dumps({"relevant": int(s // 8) % 2 == 0, "score": 8.5 if s < 8 else 7.5, "tiles": [1, 2]})
+        elif "WEBCAM" in text:  # câmera do streamer (camfinder): canto de cima à esquerda
+            answer = json.dumps({"found": True, "box": [0, 0, 300, 300]})
         elif "diga o que esta grade" in text:  # motivo dos escolhidos (describe_moment)
             answer = json.dumps({"reason": "carro batendo na parede"})
         elif "narrador" in text:

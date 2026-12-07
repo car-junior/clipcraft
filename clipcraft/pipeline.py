@@ -21,7 +21,7 @@ from clipcraft.finder import (find_in_transcript, pair_by_similarity, understand
 from clipcraft.frame_extractor import FrameWindow, build_windows, detect_cuts, dhash, extract_frames, same_scene
 from clipcraft.instructions import EditPlan, parse_instruction
 from clipcraft.overlays import RankState
-from clipcraft.template import Template
+from clipcraft.template import Region, Template
 from clipcraft.utils import ensure_dir, find_ffmpeg, video_duration
 
 logger = logging.getLogger("clipcraft")
@@ -343,10 +343,14 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
                 hook_text = write_hook(client, text_model, cfg.context, about, comparison, names)
                 logger.info("Título do clipe %d: %s", idx, hook_text)
 
+        tc = t
+        if t.layout == "stream_gameplay" and t.camera_auto:
+            report("render", base_frac, f"Procurando a câmera do streamer no clipe {idx}…")
+            tc = _with_camera(t, client, cfg.model, main.video, start, end)
         report("render", base_frac, f"Renderizando o Short {idx}/{len(pairs)}…")
         out = clips_dir / f"short_{idx:02d}_{start:.0f}-{end:.0f}.mp4"
         render_clip(
-            video_path=main.video, output_path=out, start=start, end=end, template=t,
+            video_path=main.video, output_path=out, start=start, end=end, template=tc,
             transcription=transcription,
             second=SecondVideo(sources[1].video, mb.start) if mb is not None else None,
             narration_wav=narr_wav, narration_delay=NARRATION_DELAY, music=music,
@@ -452,6 +456,27 @@ def _render_ranking(cfg, t, client, sources, moments, clips_dir, music, outro_te
     return ClipInfo(file=out.name, thumbnail=thumb.name if thumb else None, start=round(first_start, 2),
                     end=round(first_start + total, 2), score=round(sum(m.score for m in moments) / n, 1),
                     reason=listing, narration=" ".join(narrations) or None)
+
+
+def _with_camera(t: Template, client, model: str, video: Path, start: float, end: float) -> Template:
+    """Cópia do estilo com a câmera achada neste trecho. Sem câmera (live IRL, só o jogo): tela cheia."""
+    from clipcraft.camfinder import find_camera
+
+    try:
+        cam = find_camera(client, model, video, start, end)
+    except Exception as exc:
+        logger.warning("Não consegui procurar a câmera (%s); usei a região do estilo.", exc)
+        return t
+    tc = t.model_copy(deep=True)
+    if cam is None:
+        logger.info("Sem câmera de streamer neste trecho: o Short sai em tela cheia.")
+        tc.layout = "fullscreen"
+        tc.game_region = Region()
+        if tc.captions.position == "split":
+            tc.captions.position = "center"
+        return tc
+    tc.camera_region = cam
+    return tc
 
 
 def _snap_to_shots(sugs: list[ClipSuggestion], cuts: list[float], duration: float,

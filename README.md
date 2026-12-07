@@ -8,7 +8,7 @@ Inspirado no [PeakCut](https://github.com/haziqahmedqasmi/peakcut), mas mais sim
 
 - **Tudo vira Short (1080×1920), em 4 estilos** inspirados nos Shorts mais vistos de cada formato (veja [docs/formatos.md](docs/formatos.md)):
   - **Tela cheia:** a gameplay ocupa a tela toda (preenchendo ou inteira com fundo desfocado).
-  - **Live + gameplay:** do mesmo vídeo da live, a câmera do streamer vai para cima e o jogo para baixo, com o nome do streamer numa etiqueta e a fala em legenda na divisória. Você marca a câmera arrastando um quadrado sobre uma imagem do vídeo.
+  - **Live + gameplay:** do mesmo vídeo da live, a câmera do streamer vai para cima e o jogo para baixo, com o nome do streamer numa etiqueta e a fala em legenda na divisória. A câmera é achada sozinha em cada corte, em qualquer canto (a IA aponta e as bordas são ajustadas pelos pixels); trecho sem câmera sai em tela cheia. Também dá para marcar à mão.
   - **Comparação:** dois vídeos empilhados (ex.: GTA 5 × GTA 6) com selo **VS** e o nome de cada lado. A IA procura o mesmo tipo de momento ("andando de carro") nos dois e junta os mais parecidos.
   - **Ranking:** os melhores momentos num Short só, com a lista numerada no topo revelada do último ao 1º lugar. A IA dá nome a cada momento.
 - **Textos que prendem:** título de abertura (a IA escreve, ou você), pergunta no final e @ do canal discreto.

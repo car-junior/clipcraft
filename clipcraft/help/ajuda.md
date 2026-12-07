@@ -57,7 +57,7 @@ O que ela ainda não sabe fazer aparece como aviso ("Ainda não sei fazer: …")
 
 ## Os quatro estilos de Short
 - **Tela cheia:** o vídeo ocupa a tela toda. Ótimo para gameplay com narração e legenda.
-- **Live + gameplay:** do mesmo vídeo da live, a câmera do streamer vai para cima e o jogo para baixo. Marque onde está a câmera no estilo (arraste o quadrado sobre a imagem).
+- **Live + gameplay:** do mesmo vídeo da live, a câmera do streamer vai para cima e o jogo para baixo. O app **acha a câmera sozinho em cada corte**, em qualquer canto da tela, porque cada streamer põe num lugar. Trecho sem câmera (live IRL, só o jogo) sai em tela cheia. Se preferir marcar à mão, desligue "Achar a câmera do streamer sozinho" em **Meus estilos** e arraste o quadrado (ou clique em **Achar a câmera para mim**).
 - **Comparação:** dois vídeos, um em cima e outro embaixo, com selo VS. A IA acha o mesmo tipo de momento nos dois e junta os mais parecidos. Dê um nome para cada lado.
 - **Ranking:** os melhores momentos num Short só, com a lista numerada no topo, revelada do último ao 1º lugar. Escolha quantos momentos (3 a 5 é o mais comum).
 

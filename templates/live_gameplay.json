@@ -10,6 +10,7 @@
     "w": 0.28,
     "h": 0.32
   },
+  "camera_auto": true,
   "game_region": {
     "x": 0.0,
     "y": 0.0,

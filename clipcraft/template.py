@@ -175,6 +175,9 @@ class Template(BaseModel):
     fit: Literal["fill", "blur"] = "fill"  # preencher cortando | inteiro com fundo desfocado
     split: float = Field(0.5, ge=0.25, le=0.75)  # altura da parte de cima
     camera_region: Region = Field(default_factory=lambda: Region(x=0.0, y=0.0, w=0.3, h=0.3))
+    # Live + gameplay: acha a câmera sozinho em cada corte (cada streamer põe num lugar).
+    # Desligado = usa sempre camera_region, marcada à mão.
+    camera_auto: bool = True
     game_region: Region = Field(default_factory=Region)
     divider: bool = True
     divider_color: str = "#FFFFFF"
