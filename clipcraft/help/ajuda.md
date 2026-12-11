@@ -74,6 +74,9 @@ A prévia ao lado mostra como vai ficar. Use **Usar um vídeo meu** para ver com
 ## Legendas e fontes
 As fontes do Google (Poppins, Anton, Bebas Neue, Bangers, Archivo Black, Lilita One) são baixadas sozinhas e são livres para uso comercial. A mesma fonte é usada na legenda, nos títulos, nos nomes e no ranking. "Palavra destacada" pinta a palavra que está sendo falada. "Poucas palavras" mostra uma linha curta por vez, como nos clipes de live. Use "Faixa atrás do texto" quando o vídeo for muito claro.
 
+## Idioma da legenda
+Por padrão a legenda sai **no idioma que é falado no vídeo** (o Whisper detecta sozinho). Em **Meus estilos** → aba Legenda → **Idioma da legenda** dá para escolher Português, Inglês ou Espanhol: a IA traduz cada frase e mantém o tempo da fala. Se o idioma detectado vier errado (por exemplo, numa live com muito barulho), fixe o idioma em **Ajustes** → Idioma da fala. Com a narração por voz ligada, a legenda mostra o que a voz fala, no idioma da voz.
+
 ## Música e narração
 - **Música:** no Novo corte, em Extras, escolha um mp3 ou wav. Ela se repete até o fim do Short e some suavemente no final. Ajuste o volume.
 - **Narração:** ligue no estilo (**Meus estilos** → aba Narração), escolha a voz e o tom. A IA escreve o texto olhando o clipe, ou você escreve o seu no Novo corte. A legenda passa a mostrar a narração.

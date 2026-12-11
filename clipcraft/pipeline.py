@@ -154,6 +154,10 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
     # deve APARECER e no que deve ser FALADO em cada vídeo.
     req = understand_request(client, cfg.text_model or cfg.model, cfg.context, comparison)
     mode = cfg.search_mode if cfg.search_mode in ("speech", "visual", "both") else req.mode
+    if t.captions.enabled:
+        c = t.captions
+        logger.info("Legenda: %s %d, destaque %s, estilo “%s”, idioma %s", c.font_name, c.font_size, c.highlight_color,
+                    c.preset or "personalizado", "o falado no vídeo" if c.language in ("", "auto") else c.language)
     plan = EditPlan()
     if cfg.instruction.strip():
         plan = parse_instruction(client, cfg.text_model or cfg.model, cfg.instruction, t.layout)
@@ -343,6 +347,11 @@ def run_pipeline(config: PipelineConfig, progress: ProgressFn | None = None) -> 
                 hook_text = write_hook(client, text_model, cfg.context, about, comparison, names)
                 logger.info("Título do clipe %d: %s", idx, hook_text)
 
+        if t.captions.enabled and t.captions.language not in ("", "auto"):
+            report("render", base_frac, f"Traduzindo a legenda do clipe {idx}…")
+            transcription = _caption_language(t, client, text_model, transcription, start, end)
+            if second_tr is not None and mb is not None:
+                second_tr = _caption_language(t, client, text_model, second_tr, mb.start, mb.end)
         tc = t
         if t.layout == "stream_gameplay" and t.camera_auto:
             report("render", base_frac, f"Procurando a câmera do streamer no clipe {idx}…")
@@ -415,6 +424,8 @@ def _render_ranking(cfg, t, client, sources, moments, clips_dir, music, outro_te
                 cfg, t, client, sources, m, None, start, end, k + 1, clips_dir, report, frac)
             if text:
                 narrations.append(f"{idx + 1}º: {text}")
+        if transcription is not None and t.captions.language not in ("", "auto"):
+            transcription = _caption_language(t, client, cfg.text_model or cfg.model, transcription, start, end)
         report("render", frac, f"Montando o {idx + 1}º lugar ({k + 1}/{n})…")
         part = clips_dir / f"_rank_{k:02d}.mp4"
         render_clip(
@@ -456,6 +467,15 @@ def _render_ranking(cfg, t, client, sources, moments, clips_dir, music, outro_te
     return ClipInfo(file=out.name, thumbnail=thumb.name if thumb else None, start=round(first_start, 2),
                     end=round(first_start + total, 2), score=round(sum(m.score for m in moments) / n, 1),
                     reason=listing, narration=" ".join(narrations) or None)
+
+
+def _caption_language(t: Template, client, model: str, tr, start: float, end: float):
+    """Legenda no idioma escolhido no estilo (traduz só o trecho do clipe, se o falado for outro)."""
+    from clipcraft.translate import needs_translation, translate_range
+
+    if tr is None or not needs_translation(tr, t.captions.language):
+        return tr
+    return translate_range(client, model, tr, start - 1, end + 1, t.captions.language)
 
 
 def _with_camera(t: Template, client, model: str, video: Path, start: float, end: float) -> Template:

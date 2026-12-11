@@ -68,6 +68,8 @@ class CaptionStyle(BaseModel):
     box_color: str = "#000000"
     box_opacity: float = Field(0.75, ge=0, le=1)
     preset: str = ""  # nome do estilo pronto escolhido (só para a interface)
+    # Idioma da legenda: "auto" = o que é falado no vídeo; ou um idioma (a fala é traduzida pela IA)
+    language: str = "auto"
 
 
 class ChannelStyle(BaseModel):

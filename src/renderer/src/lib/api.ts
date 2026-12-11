@@ -165,6 +165,7 @@ export interface CaptionStyle {
   box_color: string
   box_opacity: number
   preset: string
+  language: string
 }
 
 export interface FontInfo {

@@ -222,6 +222,7 @@ function blank(layout: Layout, name: string): Template {
       box_color: '#000000',
       box_opacity: 0.75,
       preset: 'viral',
+      language: 'auto',
       highlight_color: '#FACC15',
       position: stream || comparison ? 'split' : layout === 'ranking' ? 'bottom' : 'center',
       max_chars_per_line: layout === 'fullscreen' ? 16 : 14,
@@ -873,6 +874,26 @@ export function TemplatesPage() {
                             ['bottom', 'Embaixo']
                           ]}
                           onChange={(v) => set((t) => void (t.captions.position = v))}
+                        />
+                      </Field>
+
+                      <Field
+                        label="Idioma da legenda"
+                        hint={
+                          draft.narration.enabled
+                            ? 'Com narração ligada, a legenda mostra o que a voz fala (no idioma da voz); escolher outro idioma traduz.'
+                            : 'Igual ao falado: a legenda sai no idioma em que a pessoa fala no vídeo. Outro idioma: a IA traduz cada frase.'
+                        }
+                      >
+                        <Choice
+                          value={draft.captions.language || 'auto'}
+                          options={[
+                            ['auto', 'Igual ao falado', 'Recomendado'],
+                            ['pt', 'Português'],
+                            ['en', 'Inglês'],
+                            ['es', 'Espanhol']
+                          ]}
+                          onChange={(v) => set((t) => void (t.captions.language = v))}
                         />
                       </Field>
 

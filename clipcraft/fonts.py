@@ -38,6 +38,8 @@ SYSTEM_FONTS: dict[str, tuple[str, str]] = {
 }
 
 DEFAULT_FONT = "Poppins Black"
+# Fontes que já vêm com o app (instalador): a legenda nunca depende de download
+BUNDLED_DIR = Path(__file__).resolve().parent / "fonts"
 _lock = threading.Lock()
 
 
@@ -66,6 +68,12 @@ def ensure_font(name: str) -> Path | None:
         p = fonts_dir() / GOOGLE_FONTS[name][0]
         if p.exists() and p.stat().st_size > 10_000:
             return p
+        bundled = BUNDLED_DIR / GOOGLE_FONTS[name][0]
+        if bundled.exists():
+            import shutil
+
+            shutil.copyfile(bundled, p)
+            return p
         try:
             r = requests.get(GOOGLE_FONTS[name][1], timeout=60)
             r.raise_for_status()
@@ -85,6 +93,9 @@ def ensure_all_in_background() -> None:
         for name in GOOGLE_FONTS:
             ensure_font(name)
 
+    for name in GOOGLE_FONTS:  # as que vêm com o app: na hora (cópia local, sem internet)
+        if (BUNDLED_DIR / GOOGLE_FONTS[name][0]).exists():
+            ensure_font(name)
     threading.Thread(target=work, daemon=True, name="fonts").start()
 
 
